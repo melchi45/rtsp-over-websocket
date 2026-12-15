@@ -77,7 +77,7 @@ export const DEFAULT_FISHEYE_PROJECTION: FisheyeProjection = 'equidistant';
 const DEG = Math.PI / 180;
 
 /** g(θ) for a non-equidistant projection, θ in radians. */
-function projectionForward(projection: FisheyeProjection, theta: number): number {
+export function projectionForward(projection: FisheyeProjection, theta: number): number {
   switch (projection) {
     case 'stereographic':
       return Math.tan(theta / 2);

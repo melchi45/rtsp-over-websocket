@@ -26,6 +26,20 @@ export {
 } from './fishEyeMesh';
 export { Fisheye3D, type FisheyeStoredView, type FisheyeMountMode, type FisheyeTextureSource } from './FishEye3D';
 export { Fisheye3DMulti, type FisheyeMultiTextureSource } from './FishEye3DMulti';
+export {
+  FISHEYE_DEWARP_MODES,
+  FISHEYE_MOUNTS,
+  resolveFisheyeOptions,
+  dewarpLayout,
+  type FisheyeDewarpMode,
+  type FisheyeMount,
+  type FisheyeOptions,
+  type FisheyeImageCircle,
+  type ResolvedFisheyeOptions,
+  type PerspectiveView
+} from './fisheyeDewarp';
+export { CANVAS_FRAME_DRAWN_EVENT } from './canvasFrameEvent';
+export { FisheyeDewarpView, type FisheyeDewarpState, type FisheyeDewarpSource } from './FisheyeDewarpView';
 export { Size } from './Size';
 export { Median } from './Median';
 export { Mean } from './Mean';

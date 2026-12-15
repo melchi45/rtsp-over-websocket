@@ -1,3 +1,4 @@
+import { CANVAS_FRAME_DRAWN_EVENT } from '../../../util/canvasFrameEvent';
 import { saveAs } from 'file-saver';
 import { Size } from '../../../util/Size';
 import { fromHex } from '../../../util/hex';
@@ -141,6 +142,11 @@ export class CanvasRenderer {
     // TypeScript a concrete method signature to call through.
     (this.drawer as YUVWebGLCanvas).drawCanvas(data as Uint8Array);
     (this.canvasElement as CanvasWithUpdatedFlag).updatedCanvas = true;
+    // Same-task "a frame was just drawn" signal for readers of this canvas (FisheyeDewarpView).
+    // The WebGL context has no preserveDrawingBuffer, so its pixels can only be read reliably
+    // before the frame is composited -- measured in Chromium: readable in this task and the next
+    // frame, but blank (0,0,0,0) two frames later without a new draw. Non-bubbling, no payload.
+    (this.canvasElement as CanvasWithUpdatedFlag).dispatchEvent(new Event(CANVAS_FRAME_DRAWN_EVENT));
 
     if (this.captureFlag) {
       this.download();
