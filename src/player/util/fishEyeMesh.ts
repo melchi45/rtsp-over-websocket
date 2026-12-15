@@ -49,6 +49,61 @@ export class MeshVertex {
   }
 }
 
+/**
+ * Fisheye lens projection — how the angle θ between an incoming ray and the optical axis maps to its pixel
+ * radius r on the image circle (f = focal length in pixels):
+ *  - `equidistant`   r = f·θ           (the legacy, and still default, model)
+ *  - `stereographic` r = 2f·tan(θ/2)
+ *  - `equisolid`     r = 2f·sin(θ/2)
+ *  - `orthographic`  r = f·sin(θ)      (only defined up to θ = 90°, i.e. a FOV of at most 180°)
+ * `FisheyeConfig` never needs `f` itself: it pins the circle's edge (`maxRadius`) to half of its `maxFOV`, so
+ * r/maxRadius = g(θ)/g(maxFOV/2) for the projection's g above.
+ */
+export type FisheyeProjection = 'equidistant' | 'stereographic' | 'equisolid' | 'orthographic';
+
+export const FISHEYE_PROJECTIONS: readonly FisheyeProjection[] = ['equidistant', 'stereographic', 'equisolid', 'orthographic'];
+
+/** Lens settings accepted by `FisheyeMeshGenerator.generateVertices()` and `Fisheye3D.lens`. */
+export interface FisheyeLensOptions {
+  /** Full field of view across the image circle, in degrees. Default 170 (the legacy hardcoded value). */
+  fov?: number;
+  /** Lens projection. Default `'equidistant'` (the legacy hardcoded model). */
+  projection?: FisheyeProjection;
+}
+
+export const DEFAULT_FISHEYE_FOV = 170.0;
+export const DEFAULT_FISHEYE_PROJECTION: FisheyeProjection = 'equidistant';
+
+const DEG = Math.PI / 180;
+
+/** g(θ) for a non-equidistant projection, θ in radians. */
+function projectionForward(projection: FisheyeProjection, theta: number): number {
+  switch (projection) {
+    case 'stereographic':
+      return Math.tan(theta / 2);
+    case 'equisolid':
+      return Math.sin(theta / 2);
+    case 'orthographic':
+      return Math.sin(theta);
+    default:
+      return theta;
+  }
+}
+
+/** g⁻¹(value) for a non-equidistant projection, result θ in radians. */
+function projectionInverse(projection: FisheyeProjection, value: number): number {
+  switch (projection) {
+    case 'stereographic':
+      return 2 * Math.atan(value);
+    case 'equisolid':
+      return 2 * Math.asin(Math.min(1, value));
+    case 'orthographic':
+      return Math.asin(Math.min(1, value));
+    default:
+      return value;
+  }
+}
+
 export class FisheyeConfig {
   static readonly DEFAULT_MAX_FOV = 170.0;
   static readonly DEFAULT_MAX_RADIUS = 823.12506;
@@ -61,16 +116,41 @@ export class FisheyeConfig {
   private readonly m_MaxFOV: number;
   private readonly m_MaxRadius: number;
   private readonly m_RadiusToFOV: number;
+  private readonly m_Projection: FisheyeProjection;
+  /** g(maxFOV/2) — the projection value at the circle's edge (unused for `equidistant`). */
+  private readonly m_EdgeValue: number;
 
-  constructor(centerX: number, centerY: number, circleMaxFOV: number, circleFOV: number, circleRadius: number) {
+  constructor(
+    centerX: number,
+    centerY: number,
+    circleMaxFOV: number,
+    circleFOV: number,
+    circleRadius: number,
+    projection: FisheyeProjection = DEFAULT_FISHEYE_PROJECTION
+  ) {
+    if (!FISHEYE_PROJECTIONS.includes(projection)) {
+      throw new RangeError(`Unknown fisheye projection: ${String(projection)}`);
+    }
     this.m_CircleFOV = circleFOV;
     this.m_CircleRadius = circleRadius;
     this.m_CenterX = centerX;
     this.m_CenterY = centerY;
     this.m_MaxFOV = this.m_CircleFOV > circleMaxFOV ? circleMaxFOV : this.m_CircleFOV;
+    if (!(this.m_MaxFOV > 0 && this.m_MaxFOV < 360)) {
+      throw new RangeError(`Fisheye FOV must be within (0, 360) degrees, got ${this.m_MaxFOV}`);
+    }
+    if (projection === 'orthographic' && this.m_MaxFOV > 180) {
+      throw new RangeError(`An orthographic fisheye lens cannot exceed a 180 degree FOV, got ${this.m_MaxFOV}`);
+    }
+    this.m_Projection = projection;
     this.m_MaxRadius = this.m_CircleRadius;
     this.m_RadiusToFOV = this.m_MaxFOV / this.m_MaxRadius;
     this.m_FOVToRadius = this.m_MaxRadius / this.m_MaxFOV;
+    this.m_EdgeValue = projectionForward(projection, (this.m_MaxFOV / 2) * DEG);
+  }
+
+  GetProjection(): FisheyeProjection {
+    return this.m_Projection;
   }
 
   GetCenterX(): number {
@@ -85,8 +165,16 @@ export class FisheyeConfig {
   GetCircleRadius(): number {
     return this.m_CircleRadius;
   }
+  /** Full FOV angle (degrees, i.e. 2θ) seen at pixel `radius` from the center; -1 outside the circle. */
   GetFOV(radius: number): number {
-    return radius <= this.m_MaxRadius ? this.m_RadiusToFOV * radius : -1.0;
+    if (radius > this.m_MaxRadius) {
+      return -1.0;
+    }
+    if (this.m_Projection === 'equidistant') {
+      // Kept as the original linear expression so the default mesh stays bit-identical to legacy.
+      return this.m_RadiusToFOV * radius;
+    }
+    return (2 * projectionInverse(this.m_Projection, (radius / this.m_MaxRadius) * this.m_EdgeValue)) / DEG;
   }
   GetHeight(): number {
     return this.GetMaxRadius() * 2.0;
@@ -97,8 +185,15 @@ export class FisheyeConfig {
   GetMaxRadius(): number {
     return this.m_MaxRadius;
   }
+  /** Inverse of `GetFOV`: pixel radius at which the full FOV angle `fov` (degrees) is reached; -1 beyond maxFOV. */
   GetRadius(fov: number): number {
-    return fov <= this.m_MaxFOV ? this.m_FOVToRadius * fov : -1.0;
+    if (fov > this.m_MaxFOV) {
+      return -1.0;
+    }
+    if (this.m_Projection === 'equidistant') {
+      return this.m_FOVToRadius * fov;
+    }
+    return (projectionForward(this.m_Projection, (fov / 2) * DEG) / this.m_EdgeValue) * this.m_MaxRadius;
   }
   GetWidth(): number {
     return this.GetMaxRadius() * 2.0;
@@ -282,8 +377,16 @@ export class FisheyeMeshGenerator {
   position: Float32Array = new Float32Array(0);
   textureCoords: Float32Array = new Float32Array(0);
 
-  generateVertices(resol: number): void {
-    const fisheyeConfig = new FisheyeConfig(resol / 2, resol / 2, 170.0, 170.0, resol / 2);
+  /**
+   * Builds the dewarping mesh for a fisheye circle centered in a `resol × resol` texture with radius `resol/2`.
+   * `lens` defaults to the legacy model (equidistant, 170°); pass e.g. `{ fov: 185, projection: 'stereographic' }`
+   * for a lens that actually behaves that way. A FOV above 180° places the circle's rim past the hemisphere's
+   * equator (z < 0), which is the physically correct ray direction for such a lens.
+   */
+  generateVertices(resol: number, lens: FisheyeLensOptions = {}): void {
+    const fov = lens.fov ?? DEFAULT_FISHEYE_FOV;
+    const projection = lens.projection ?? DEFAULT_FISHEYE_PROJECTION;
+    const fisheyeConfig = new FisheyeConfig(resol / 2, resol / 2, fov, fov, resol / 2, projection);
     const gridMesh = new GridMesh();
     gridMesh.GenerateMesh(124.0, fisheyeConfig, resol, resol, resol, resol, false, true);
     this.mNumTriangles = gridMesh.GetTriangleCount();

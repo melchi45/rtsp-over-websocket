@@ -13,7 +13,17 @@ export { browserDetect, type BrowserName } from './BrowserDetect';
 export { indexOfMulti } from './indexOfMulti';
 export { fastJsonStringfy } from './fastJsonStringfy';
 export { getElementByAttributeValue } from './getElementByAttributeValue';
-export { MeshVertex, FisheyeConfig, GridMesh, FisheyeMeshGenerator } from './fishEyeMesh';
+export {
+  MeshVertex,
+  FisheyeConfig,
+  GridMesh,
+  FisheyeMeshGenerator,
+  FISHEYE_PROJECTIONS,
+  DEFAULT_FISHEYE_FOV,
+  DEFAULT_FISHEYE_PROJECTION,
+  type FisheyeProjection,
+  type FisheyeLensOptions
+} from './fishEyeMesh';
 export { Fisheye3D, type FisheyeStoredView, type FisheyeMountMode, type FisheyeTextureSource } from './FishEye3D';
 export { Fisheye3DMulti, type FisheyeMultiTextureSource } from './FishEye3DMulti';
 export { Size } from './Size';
