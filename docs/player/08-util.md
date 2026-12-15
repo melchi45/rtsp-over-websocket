@@ -16,6 +16,7 @@ subsystem's documentation — data structures, timing, and math utilities.*
 | 2026-09-04 | `createDebugLogger()` now returns a `DebugLogger` (four independently-gated methods -- `debug`/`info`/`warning`/`error`, per new `LogLevel` type) instead of one bare function; added `NOOP_DEBUG_LOGGER` (the shared default) and `isLevelEnabled()`. Every one of the ~44 call sites across `02`–`07` that used to call the bare function directly now calls `.debug(...)` on it -- a mechanical migration, no behavior change to *what* those specific calls do, only to how they're gated (see the new "Level filtering" bullet below). Requested directly by the user. |
 | 2026-09-04 | Added `MEDIA_SESSION_GROUPS` and the group-alias branch in `isDebugEnabled()` -- `debug["mediaSession"]`'s string array now also accepts `"videoSession"`/`"audioSession"`/`"textSession"`/`"rtpSession"`/`"rtcpSession"` alongside individual class names. See the "Method Analysis" entry below and `03-mediaSession-core-video.md`'s matching History row for the live-verification detail. |
 | 2026-09-04 | `DEFAULT_LOG_LEVEL` changed from `'info'` to `'warning'` — reported directly by the user as "too many logs" after live-camera testing (`'info'` meant enabling any component produced a steady stream of per-frame output, since every call site is `debug`/`info` severity and none are `warning`/`error` yet). Practical effect: enabling a component with no explicit `level` now shows nothing at all by default, not just "less." See `04-mediaSession-audio-text.md` for the matching `G711Session`/`G726Session`/`OPUSSession` reclassification. |
+| 2026-12-15 | Added the fisheye **Dewarp** context-menu group: `RTSPOverWebSocket.fisheye` (lens: `{ fov, projection, mount, circle }`) shows it, `fisheyeDewarpMode` selects a layout (Original/Dewarp/Panorama/Double Panorama/Quad/Rotate/Hemisphere/1O+3R/1O+8R/4R), `changefisheyedewarp` reports changes. Drawn by the new `FisheyeDewarpView` (WebGL1, one fragment shader, no three.js) from the DOM-free math in `fisheyeDewarp.ts` (vitest-covered, including a proof that no view is a mirror image). `Fisheye3D`/`Fisheye3DMulti` are unchanged. See the `fisheyeDewarp.ts` / `FisheyeDewarpView` entries below. |
 | 2026-09-08 | Full-`src/player` memory-leak audit: found (not fixed — see `Fisheye3DMulti`'s own updated Method Analysis above for why) that `Fisheye3DMulti` has no `stop()`/`destroy()` at all, so its six `document`/`window` listeners are never removable, on top of its already-documented unstoppable render loop. Confirmed unused by `wisenet-camera-discovery` (the app whose reports drove this audit), so not the cause of any leak reported so far. See `MEMORY.md` for the full audit writeup covering every file checked. |
 
 ---
@@ -59,7 +60,8 @@ Everything here is exported from the `util/` barrel, [`src/player/util/index.ts`
 - Timing/environment: [`IntervalTimer`](#intervaltimer-utilintervaltimerts),
   [`browserDetect`](#browserdetect-utilbrowserdetectts)
 - Fisheye dewarping: [`Fisheye3D`](#fisheye3d-utilfisheye3dts), [`Fisheye3DMulti`](#fisheye3dmulti-utilfisheye3dmultits),
-  [`fishEyeMesh.ts`](#fisheyemeshts-utilfisheyemeshts) (`FisheyeMeshGenerator`, `GridMesh`, `MeshVertex`, `FisheyeConfig`)
+  [`fishEyeMesh.ts`](#fisheyemeshts-utilfisheyemeshts) (`FisheyeMeshGenerator`, `GridMesh`, `MeshVertex`, `FisheyeConfig`),
+  [`fisheyeDewarp.ts` / `FisheyeDewarpView`](#fisheyedewarpts--fisheyedewarpview-utilfisheyedewarpts-utilfisheyedewarpviewts) (new, 2026-12-15 — the element's Dewarp menu)
 - Small functions: [`binaryString.ts`](#binarystringts-utilbinarystringts), [`cloneArray`](#clonearray-utilclonearrayts),
   [`dateFormat.ts`](#dateformatts-utildateformatts), [`fastJsonStringfy`](#fastjsonstringfy-utilfastjsonstringfyts),
   [`formatBytes.ts`](#formatbytests-utilformatbytests),
@@ -574,6 +576,44 @@ flowchart LR
   pre-`BufferGeometry` API reasons as `Fisheye3D`) and its own local `buildCylindricalMesh()` — it does **not**
   depend on `fishEyeMesh.ts` despite superficial code lineage (see above). No other `src/player` class
   currently depends on it.
+
+---
+
+### `fisheyeDewarp.ts` / `FisheyeDewarpView` (`util/fisheyeDewarp.ts`, `util/FisheyeDewarpView.ts`)
+
+- **Purpose** — the `<rtsp-over-websocket>` context menu's fisheye **Dewarp** group (new, not a legacy
+  port). `fisheyeDewarp.ts` is the DOM-free geometry; `FisheyeDewarpView` is the WebGL1 overlay that draws it.
+
+- **Modes** (`FISHEYE_DEWARP_MODES`, menu order): `off` "Original", `single` "Dewarp" (one pan/tilt view),
+  `panorama` (360° strip; 180° for a wall mount), `double-panorama` (two 180° halves stacked), `quad`
+  (2×2 views at 90° steps), `rotate` (one view auto-panning 12°/s), `hemisphere` (the lens drawn on a bowl,
+  orbit with the mouse), `1o3r` (original + 3 views, 2×2), `1o8r` (original centered in a 3×3 grid, 8 views
+  around it at 45° steps), `4r` (2×2 views with the original inset on top in the middle).
+
+- **Math** — direction d in the lens frame (+x image right, +y image down, +z optical axis):
+  θ = acos(d.z), φ = atan2(d.y, d.x), r = g(θ)/g(fov/2), uv = circle.center + r·(cos φ·rx, sin φ·ry), with g =
+  `projectionForward()` from `fishEyeMesh.ts` (equidistant θ, stereographic tan(θ/2), equisolid sin(θ/2),
+  orthographic sin θ). Views are right-handed (right, down, forward) bases built from pan/tilt per mount:
+  ceiling/ground tilt is the angle from the axis (0 = straight down/up, 90 = horizon) and screen-up is the
+  ceiling/floor side respectively; wall uses yaw/elevation. Because both frames are right-handed, a view is a
+  rotation of the lens, never a mirror — the unit tests check orthonormality and handedness for every mount,
+  and that moving right in a panorama follows the view's own "right".
+
+- **Rendering** — one full-screen quad, one draw per viewport (`gl.viewport`), the shader branching on the
+  viewport kind. The selected view of Quad/1O+3R/1O+8R/4R gets a blue frame and its field of view is
+  outlined on the original circle (each original pixel is projected into the selected view; inside its
+  frustum = tinted, near its edge = outline). Frame upload uses `requestVideoFrameCallback` for `<video>`
+  sources; a `<canvas>` source is uploaded synchronously on its `rtspframedrawn` event (`CanvasRenderer`
+  dispatches it right after each draw — the renderer's WebGL buffer is not preserved and reads back blank
+  once composited), or every animation frame if it never signals.
+
+- **Interaction** — drag: pan/tilt a view (and select it), shift a panorama, orbit the bowl, or aim the
+  selected view by dragging on the original; wheel: view FOV (20–120°) or bowl distance; double-click: reset
+  the layout. Wheel/double-click don't propagate, so the element's digital zoom (`scrolled()`) and
+  fullscreen don't act on the dewarped picture.
+
+- **Relations** — `RTSPOverWebSocket` owns the view (see `01-elements-interface-exceptions.md`); nothing else
+  creates one. `Fisheye3D`/`Fisheye3DMulti` are not used (see their entries for the preserved legacy errors).
 
 ---
 

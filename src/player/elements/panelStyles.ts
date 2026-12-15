@@ -869,3 +869,18 @@ export const LOADER_STYLE =
   '0% { transform: rotate(0deg); }\r\n' +
   '100% { transform: rotate(360deg); }\r\n' +
   '}';
+
+/** Fisheye "Dewarp" group: the active layout row gets a check mark and accent color
+ *  (rows are plain `.menu-option`s inside the shared inline `.submenu`). */
+export const CONTEXT_MENU_DEWARP_STYLE =
+  '.menu .dewarp-mode-row::before{\r\n' +
+  "content: '';\r\n" +
+  'display: inline-block;\r\n' +
+  'width: 1.2em;\r\n' +
+  '}\r\n' +
+  '.menu .dewarp-mode-row.active{\r\n' +
+  'color: #6fb6ff;\r\n' +
+  '}\r\n' +
+  '.menu .dewarp-mode-row.active::before{\r\n' +
+  "content: '✓';\r\n" +
+  '}';

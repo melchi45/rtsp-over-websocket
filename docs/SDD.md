@@ -13,6 +13,7 @@ responsibilities, public interface, and design notes, one entry per class.*
 | 2026-08-26 | Added Title/Abstract/Version/Author/History metadata header |
 | 2026-08-26 | Point `VideoTagPlayer`'s entry at the new box-level MP4 container generation doc |
 | 2026-08-26 | Note the PO Token/`deno`/`mweb`-client YouTube fetch changes (`e9a7e70`) as out of this document's scope |
+| 2026-12-15 | Added the fisheye **Dewarp** context-menu group: `RTSPOverWebSocket.fisheye` (lens: `{ fov, projection, mount, circle }`) shows it, `fisheyeDewarpMode` selects a layout (Original/Dewarp/Panorama/Double Panorama/Quad/Rotate/Hemisphere/1O+3R/1O+8R/4R), `changefisheyedewarp` reports changes. Drawn by the new `FisheyeDewarpView` (WebGL1, one fragment shader, no three.js) from the DOM-free math in `fisheyeDewarp.ts` (vitest-covered, including a proof that no view is a mirror image). `Fisheye3D`/`Fisheye3DMulti` are unchanged. |
 
 ---
 
@@ -111,7 +112,7 @@ The public, top-level API of the library: a `<rtsp-over-websocket>` custom eleme
 | `connectedCallback` | `(): void` | Custom-element mount hook; reads all attributes once, sets up `info`, builds DOM overlays. |
 | `scrolled` / `update` | `(event, position?): void` / `(): void` | Digital-zoom pan/redraw entry points (mouse-wheel driven). |
 | `onRTSPOverWebSocket*` handlers | various | ~14 methods (`onRTSPOverWebSocketError`, `Resize`, `Meta`, `MetaImage`, `Statistics`, `Timestamp`, `VideoMode`, `Step`, `Capture`, `InstantPlayback`, `Backup`, `Recv`, `Close`, `Status`) — receive `StreamPlayer` callbacks and re-dispatch as `CustomEvent`s; public because they're wired as the actual `info.callback.*` functions but not meant for direct external invocation. |
-| ~50 property accessors | `get/set <name>` | Attribute-backed properties: `hostname`, `channel`, `profile`, `profile_number`, `device`, `username`, `password`, `iframe`, `controls`, `multicast`, `width`, `height`, `isplay`, `ismute`, `readyState`, `playSpeed`, `secure`/`https`, `src`, `useIsoTimeFormat`, `statistics`, `filename`, `GMT`, `framedrop`, `volume`, `loading`, `fullscreen`, `grunt`, `bestshot`, `coordinatedUniversalTime`, `background`, `useClockRange`, `bestshotfilter`, `minimap`, `useContextmenu`, `usesubstream`, `type`, `audioshift`, `camchannel`, `profileusage`, `codec`, `limitwidth`, `limitheight`, `android`, `playType`, `mode`, `sessionKey`, `sunapiClient`, `startTime`, `endTime`, `seekingTime`, `overlappedId`, `currentTimestamp`, `client`, `port`. |
+| ~50 property accessors | `get/set <name>` | Attribute-backed properties: `hostname`, `channel`, `profile`, `profile_number`, `device`, `username`, `password`, `iframe`, `controls`, `multicast`, `width`, `height`, `isplay`, `ismute`, `readyState`, `playSpeed`, `secure`/`https`, `src`, `useIsoTimeFormat`, `statistics`, `filename`, `GMT`, `framedrop`, `volume`, `loading`, `fullscreen`, `grunt`, `bestshot`, `coordinatedUniversalTime`, `background`, `useClockRange`, `bestshotfilter`, `minimap`, `useContextmenu`, `fisheye`, `fisheyeDewarpMode`, `usesubstream`, `type`, `audioshift`, `camchannel`, `profileusage`, `codec`, `limitwidth`, `limitheight`, `android`, `playType`, `mode`, `sessionKey`, `sunapiClient`, `startTime`, `endTime`, `seekingTime`, `overlappedId`, `currentTimestamp`, `client`, `port`. |
 
 **Key data**
 - `info: StreamPlayerInfo` — the single config object (`device`/`media`/`callback`) mutated by attribute setters and control methods, then handed to `StreamPlayer.control()`.
@@ -3410,6 +3411,79 @@ A cylindrical-panorama variant of `Fisheye3D` for a multi-camera stitched view, 
 - Legacy never stores the `requestAnimationFrame` handle (no `animateId`, unlike `Fisheye3D`), so once `animate()` starts there is no way to stop the render loop — preserved as-is.
 - A `minimapCamera` is constructed and added to the scene but never actually rendered to (the legacy minimap render pass — `cameraHelper`/`renderer.setViewport(...)`/second `render()` call — is dead code); it's kept only as an inert scene member.
 - Pinned to `three@0.84.0` for the same pre-`BufferGeometry` API reasons as `Fisheye3D.ts`.
+
+---
+
+### `fisheyeDewarp.ts` (functions)
+
+**File:** `src/player/util/fisheyeDewarp.ts`
+
+**Responsibility**
+
+DOM/WebGL-free math for the element's fisheye Dewarp layouts: lens options, lens projection (direction <-> fisheye texture coordinate), virtual pan/tilt cameras, panorama strips, the hemisphere ("bowl") orbit camera, and the viewport layout of every mode. `FisheyeDewarpView`'s fragment shader mirrors these functions 1:1.
+
+**Structure**
+- Frame: +x = image right, +y = image down, +z = optical axis (right-handed). Every virtual camera is a right-handed (right, down, forward) basis, so a dewarped view is a pure rotation of the lens and never a mirror image.
+- Projection: θ = angle from +z, r = g(θ)/g(fov/2) with g from `projectionForward()` (`fishEyeMesh.ts`, now exported); the image circle is `{cx, cy, r}` (fractions of the frame, r relative to an inscribed circle).
+- Mounts: `ceiling`/`ground` use tilt = angle from the axis and pan = azimuth (screen-up flipped between them); `wall` uses pan = yaw, tilt = elevation.
+
+**Relationships**
+- Uses `projectionForward`, `FISHEYE_PROJECTIONS`, defaults from `fishEyeMesh.ts`.
+- Used by `FisheyeDewarpView` and `RTSPOverWebSocket` (`resolveFisheyeOptions`, `FISHEYE_DEWARP_MODES`).
+
+**Public interface**
+
+| Member | Signature | Description |
+|---|---|---|
+| `resolveFisheyeOptions` | `(o: FisheyeOptions): ResolvedFisheyeOptions` | defaults (170°, equidistant, ceiling, inscribed circle) + `RangeError` validation |
+| `FISHEYE_DEWARP_MODES` | `readonly { mode, label }[]` | menu order and labels |
+| `directionToTexCoord` / `texCoordToDirection` | lens mapping and its inverse | null outside the field of view / circle |
+| `viewForward` / `viewBasis` / `directionToPanTilt` | per-mount virtual camera | basis is orthonormal and right-handed |
+| `perspectiveTan` / `perspectiveRay` / `projectToView` | pinhole camera (horizontal FOV) | |
+| `clampView` | `(view, mount, lensFov)` | keeps the view center inside the lens, FOV 20–120° |
+| `panoramaRange` / `panoramaRay` | 360° (ceiling/ground) or 180° (wall) strip, optional double-panorama half | |
+| `orbitCamera` / `hemisphereHit` / `clampOrbit` | bowl view: eye orbit and ray–unit-sphere hit limited to the lens cap | |
+| `dewarpLayout` / `hitViewport` | viewports (fractions, top-left origin) + default views per mode | |
+
+**Design notes**
+- Kept free of DOM/WebGL so the geometry is unit-tested in node (`fisheyeDewarp.test.ts`), including the no-mirror property for every mount.
+
+---
+
+### `FisheyeDewarpView`
+
+**File:** `src/player/util/FisheyeDewarpView.ts`
+
+**Responsibility**
+
+The WebGL1 overlay `<canvas class="fisheye-dewarp-view">` that draws the current Dewarp layout from the element's decoded-video surface (`<video>` or the renderer `<canvas>`), and handles the per-viewport mouse interaction.
+
+**Structure**
+- One full-screen-quad program; each viewport is one `gl.viewport` + draw call with uniforms for its kind (original / perspective / panorama / hemisphere). The fragment shader computes the viewing direction per pixel and samples the fisheye texture through the lens projection.
+- Texture upload: per `requestVideoFrameCallback` frame for a `<video>`; for a `<canvas>`, on its `rtspframedrawn` signal (`CANVAS_FRAME_DRAWN_EVENT`, `util/canvasFrameEvent.ts`, dispatched by `CanvasRenderer` right after each draw), falling back to every animation frame for a canvas that never signals.
+- Multi-view layouts draw 1px gaps; with a selectable layout (Quad, 1O+3R, 1O+8R, 4R) the selected view gets a blue frame and its field of view is outlined on the original circle.
+- Interaction: drag = pan/tilt (perspective), pan offset (panorama), orbit (hemisphere), aim the selected view (original); wheel = zoom (perspective FOV / orbit distance); double-click = reset the layout. Wheel and double-click stop propagation so the element's own digital zoom/fullscreen don't fire under a dewarp view.
+
+**Relationships**
+- Uses `fisheyeDewarp.ts`, `projectionForward`.
+- Created/destroyed by `RTSPOverWebSocket` (`fisheyeDewarpMode` setter, `disconnectedCallback()`), mounted in the element's wrapper.
+
+**Public interface**
+
+| Member | Signature | Description |
+|---|---|---|
+| `constructor` | `(host, options: ResolvedFisheyeOptions, mode?)` | throws if WebGL is unavailable |
+| `mode` / `setMode` | | switch layout (resets its views) |
+| `setOptions` | `(options)` | new lens; resets views |
+| `setSource` | `(video \| canvas \| null)` | the decoded-video surface |
+| `getState` / `setView` | | views, selection, panorama offset, orbit (tests, programmatic aiming) |
+| `renderNow` | `(): void` | upload + draw synchronously |
+| `destroy` | `(): void` | stops the loop, removes listeners and the canvas, frees GL objects |
+
+**Design notes**
+- Independent of `Fisheye3D`/`Fisheye3DMulti` (three@0.84 meshes, single view, and both preserve legacy `ReferenceError`s — e.g. `Fisheye3D` throws `livecanvas is not defined` on a canvas source, which is this element's default renderer).
+- z-index 1 inside the wrapper: above the video and `.video-container`, below the statistics/minimap panels (1000) and the context menu (10000) — the user's own panels stay on top.
+- `preserveDrawingBuffer: true` so the result can be captured/read back. The *source* renderer canvas has no `preserveDrawingBuffer`: measured in Chromium, it reads back correctly in the drawing task and the next frame but blank (0,0,0,0) two frames later without a new draw, so reading it from rAF flashed black between 30fps frames. Hence the same-task upload on `rtspframedrawn` (TC-70 in wisenet-camera-discovery fails without it).
 
 ---
 

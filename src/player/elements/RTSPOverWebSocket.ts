@@ -14,6 +14,8 @@ import * as panelStyles from './panelStyles';
 import { parseOnvifVideoAnalyticsFrame, parseOnvifVideoAnalyticsFrameFromValue, type OnvifVideoAnalyticsFrame } from '../util/onvifMetadata';
 import { OnvifOverlay } from '../components/ui/onvifOverlay/OnvifOverlay';
 import { createSwitch, type SwitchController } from '../components/ui/switch/Switch';
+import { FISHEYE_DEWARP_MODES, resolveFisheyeOptions, type FisheyeDewarpMode, type FisheyeOptions, type ResolvedFisheyeOptions } from '../util/fisheyeDewarp';
+import { FisheyeDewarpView, type FisheyeDewarpSource } from '../util/FisheyeDewarpView';
 import { parseDebugAttribute, validateDebugConfig, type DebugConfig } from '../util/debugLog';
 
 /**
@@ -291,6 +293,14 @@ export class RTSPOverWebSocket extends HTMLElement {
 
   contextmenuElement?: HTMLElement | null;
   menuOptionElement?: HTMLElement | null;
+  /** Lens of a fisheye camera, set by the host page (see the `fisheye` property). null = not a fisheye:
+   *  the context menu's "Dewarp" group stays hidden and no dewarp view exists. */
+  private _fisheye: ResolvedFisheyeOptions | null = null;
+  private _fisheyeDewarpMode: FisheyeDewarpMode = 'off';
+  /** WebGL overlay drawing the current dewarp layout; only exists while the mode is not 'off'. */
+  fisheyeDewarpView: FisheyeDewarpView | null = null;
+  private dewarpGroupElement: HTMLElement | null = null;
+  private dewarpModeRows: HTMLElement[] = [];
   menuVisible?: boolean;
   audioToggleSwitchElement?: HTMLElement | null;
   audioToggleStateElement?: HTMLElement | null;
@@ -1098,6 +1108,14 @@ export class RTSPOverWebSocket extends HTMLElement {
    * to call more than once for the same reason.
    */
   disconnectedCallback(): void {
+    try {
+      this.fisheyeDewarpView?.destroy();
+      this.fisheyeDewarpView = null;
+      this._fisheyeDewarpMode = 'off';
+    } catch (error) {
+      console.error('RTSPOverWebSocket: failed to destroy the fisheye dewarp view on disconnectedCallback', error);
+    }
+
     try {
       if (this.player !== undefined && this.player !== null) {
         this.stop();
@@ -2341,6 +2359,78 @@ export class RTSPOverWebSocket extends HTMLElement {
     this._useContextmenu = v;
   }
 
+  /**
+   * Fisheye lens of the connected camera, or null for an ordinary camera.
+   * Setting it shows the context menu's "Dewarp" group; clearing it hides
+   * that group and turns dewarping off. SUNAPI reports only *that* a camera
+   * is a fisheye (attributes.cgi Image/Support/FisheyeLens), not its field of
+   * view or projection, so the host page supplies those (e.g. from a
+   * datasheet). Invalid values throw RangeError (resolveFisheyeOptions()).
+   */
+  get fisheye(): ResolvedFisheyeOptions | null {
+    return this._fisheye === null ? null : { ...this._fisheye, circle: { ...this._fisheye.circle } };
+  }
+  set fisheye(options: FisheyeOptions | null | undefined) {
+    if (options === null || options === undefined) {
+      this._fisheye = null;
+      this.fisheyeDewarpMode = 'off';
+    } else {
+      this._fisheye = resolveFisheyeOptions(options);
+      this.fisheyeDewarpView?.setOptions(this._fisheye);
+    }
+    this.applyDewarpMenuState();
+  }
+
+  /** Current dewarp layout ('off' = the original picture). Needs `fisheye` set for any other mode. */
+  get fisheyeDewarpMode(): FisheyeDewarpMode {
+    return this._fisheyeDewarpMode;
+  }
+  set fisheyeDewarpMode(mode: FisheyeDewarpMode) {
+    if (!FISHEYE_DEWARP_MODES.some((m) => m.mode === mode)) {
+      throw new RangeError('unknown fisheye dewarp mode: ' + String(mode));
+    }
+    if (mode !== 'off' && this._fisheye === null) {
+      throw new Error('fisheyeDewarpMode: set the fisheye lens (the `fisheye` property) first');
+    }
+    const previous = this._fisheyeDewarpMode;
+    if (mode === 'off') {
+      this.fisheyeDewarpView?.destroy();
+      this.fisheyeDewarpView = null;
+    } else if (this.fisheyeDewarpView === null) {
+      try {
+        this.fisheyeDewarpView = new FisheyeDewarpView(this.ensureRTSPOverWebSocketWrapper(), this._fisheye as ResolvedFisheyeOptions, mode);
+      } catch (error) {
+        console.error('RTSPOverWebSocket: fisheye dewarp is unavailable', error);
+        this._fisheyeDewarpMode = 'off';
+        this.applyDewarpMenuState();
+        throw error;
+      }
+      this.fisheyeDewarpView.setSource(this.dewarpSource());
+    } else {
+      this.fisheyeDewarpView.setMode(mode);
+    }
+    this._fisheyeDewarpMode = mode;
+    this.applyDewarpMenuState();
+    if (previous !== mode) this.dispatch('changefisheyedewarp', { mode });
+  }
+
+  /** The decoded-video surface the dewarp view samples (<video> or the renderer's <canvas>). */
+  private dewarpSource(): FisheyeDewarpSource | null {
+    const v = this.video as unknown as Element | null | undefined;
+    if (v === null || v === undefined) return null;
+    return v.tagName === 'VIDEO' || v.tagName === 'CANVAS' ? (v as FisheyeDewarpSource) : null;
+  }
+
+  /** Shows the "Dewarp" group only for a fisheye, and marks the active mode. */
+  private applyDewarpMenuState(): void {
+    if (this.dewarpGroupElement !== null) {
+      this.dewarpGroupElement.style.display = this._fisheye !== null ? '' : 'none';
+    }
+    for (const row of this.dewarpModeRows) {
+      row.classList.toggle('active', row.getAttribute('data-dewarp-mode') === this._fisheyeDewarpMode);
+    }
+  }
+
   get usesubstream(): boolean | null {
     return this._usesubstream;
   }
@@ -3570,6 +3660,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       this.appendStyle(panelStyles.CONTEXT_MENU_BUTTON_STYLE);
       this.appendStyle(panelStyles.CONTEXT_MENU_AUDIO_STYLE);
       this.appendStyle(panelStyles.UI_SWITCH_STYLE);
+      this.appendStyle(panelStyles.CONTEXT_MENU_DEWARP_STYLE);
     }
 
     const toggleMenu = (command: 'show' | 'hide'): void => {
@@ -3592,6 +3683,39 @@ export class RTSPOverWebSocket extends HTMLElement {
         subMenuOptionElement.innerHTML = label;
         this.menuOptionElement.appendChild(subMenuOptionElement);
       }
+
+      // Fisheye "Dewarp" group: one row per layout (FISHEYE_DEWARP_MODES),
+      // shown only while `fisheye` is set (applyDewarpMenuState()). Same
+      // inline-expanding `.submenu-trigger` shape as the Audio group below;
+      // rows are matched by `data-dewarp-mode` in the click handler, never by
+      // label text (the flat items above are matched by innerHTML).
+      const dewarpGroupElement = document.createElement('div');
+      dewarpGroupElement.setAttribute('class', 'menu-option submenu-trigger dewarp-group');
+      const dewarpHeaderElement = document.createElement('div');
+      dewarpHeaderElement.setAttribute('class', 'submenu-trigger-header');
+      const dewarpLabelElement = document.createElement('span');
+      dewarpLabelElement.setAttribute('class', 'submenu-trigger-label');
+      dewarpLabelElement.innerText = 'Dewarp';
+      const dewarpArrowElement = document.createElement('span');
+      dewarpArrowElement.setAttribute('class', 'submenu-trigger-arrow');
+      dewarpArrowElement.innerText = '›';
+      dewarpHeaderElement.appendChild(dewarpLabelElement);
+      dewarpHeaderElement.appendChild(dewarpArrowElement);
+      dewarpGroupElement.appendChild(dewarpHeaderElement);
+      const dewarpSubmenuElement = document.createElement('div');
+      dewarpSubmenuElement.setAttribute('class', 'submenu dewarp-submenu');
+      this.dewarpModeRows = FISHEYE_DEWARP_MODES.map(({ mode, label }) => {
+        const row = document.createElement('div');
+        row.setAttribute('class', 'menu-option dewarp-mode-row');
+        row.setAttribute('data-dewarp-mode', mode);
+        row.innerText = label;
+        dewarpSubmenuElement.appendChild(row);
+        return row;
+      });
+      dewarpGroupElement.appendChild(dewarpSubmenuElement);
+      this.menuOptionElement.appendChild(dewarpGroupElement);
+      this.dewarpGroupElement = dewarpGroupElement;
+      this.applyDewarpMenuState();
 
       // Audio group: independent of the `Controls` item above (native
       // <video> controls also expose their own volume UI, but this works
@@ -3798,6 +3922,15 @@ export class RTSPOverWebSocket extends HTMLElement {
             }
           }
           this.applyAudioMenuState();
+        }
+
+        const dewarpModeTarget = target.closest('[data-dewarp-mode]');
+        if (dewarpModeTarget !== null) {
+          try {
+            this.fisheyeDewarpMode = dewarpModeTarget.getAttribute('data-dewarp-mode') as FisheyeDewarpMode;
+          } catch (error) {
+            console.error(error);
+          }
         }
 
         const volumeLevelTarget = target.closest('[data-volume]');
@@ -4124,6 +4257,8 @@ export class RTSPOverWebSocket extends HTMLElement {
 
       this.video = newVideoElement as VideoContainerElement;
       rtspOverWebSocketPlayer.appendChild(newVideoElement);
+      // The dewarp view samples the decoded-video surface; follow the swap.
+      this.fisheyeDewarpView?.setSource(this.dewarpSource());
       void width;
       void height;
     }

@@ -6438,3 +6438,30 @@ reports a symptom this package's own code review can't explain, a few lines of t
 reproduction is often faster and more conclusive than continuing to read source back and forth —
 remove the temporary logging once the real root cause (not just the symptom's own throw site) is
 confirmed.
+
+## Fisheye Dewarp context-menu group (`fisheye` / `fisheyeDewarpMode`, 2026-12-15)
+
+Requested by the wisenet-camera-discovery user: a **Dewarp** group in the right-click menu, shown only for
+fisheye cameras, with Original / Dewarp / Panorama / Double Panorama / Quad / Rotate / Hemisphere /
+1O+3R / 1O+8R / 4R. The host sets `fisheye = { fov, projection, mount, circle? }` (null hides the group);
+`fisheyeDewarpMode` picks the layout; `changefisheyedewarp` reports it.
+
+- **New code, not a legacy port**: `util/fisheyeDewarp.ts` (DOM-free math, vitest) +
+  `util/FisheyeDewarpView.ts` (WebGL1, one fragment shader that ray-maps each output pixel through the lens
+  projection; one `gl.viewport` + draw per layout viewport). `Fisheye3D`/`Fisheye3DMulti` stay untouched —
+  they keep their preserved legacy `ReferenceError`s (`livecanvas`, `container`) and are single-view meshes.
+- **No mirrored views by construction**: lens frame x right / y down / z axis is right-handed, every virtual
+  camera is a right-handed (right, down, forward) basis, so each view is a rotation. Tests check
+  orthonormality + handedness per mount, and that panorama "right" follows the view's right.
+- **Layering**: the view canvas is a wrapper child at z-index 1 — above the video/`.video-container`,
+  below statistics/minimap (1000) and the menu (10000). Its wheel/dblclick handlers stop propagation so
+  `scrolled()` digital zoom and fullscreen don't fire on a dewarped picture.
+- **Source**: `this.video` (the `<video>` or renderer `<canvas>`), re-pointed in
+  `onRTSPOverWebSocketVideoMode()`. The renderer's WebGL context has no `preserveDrawingBuffer`; measured in
+  Chromium, `texImage2D` from it works in the drawing task and the next frame but returns 0,0,0,0 two frames
+  later — so a rAF-driven read flashed black between 30fps frames. `CanvasRenderer.drawCanvas()` now
+  dispatches a non-bubbling `rtspframedrawn` (`util/canvasFrameEvent.ts`) after each draw and the view
+  uploads inside that event. Chosen over turning on `preserveDrawingBuffer` for every renderer (an extra
+  copy per frame for all users, fisheye or not).
+- **SUNAPI gives no FOV/projection** (only `FisheyeLens` support, `LensModel` code, `CameraPosition`), so
+  the host has to supply the lens; the camera-discovery app keeps a verified-only model table.
