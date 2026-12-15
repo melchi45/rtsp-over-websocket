@@ -4,15 +4,43 @@ import { SunapiError } from '../exceptions/SunapiError';
 import { fromHex, toHex } from '../util/hex';
 import { formatBytes, formatBps } from '../util/formatBytes';
 import { getElementByAttributeValue } from '../util/getElementByAttributeValue';
-import { SunapiManager, type SunapiManagerDeviceInfo } from '../network/http/SunapiManager';
+import { SunapiManager, type SunapiManagerDeviceInfo, type TemperatureDifferenceRule, type EarlyFireDetectionRule, type EarlyFireDetectionReading, type BoxTemperatureDetectionRoi, type MotionDetectionRoi } from '../network/http/SunapiManager';
 import { RtspControlType, type SunapiClientLike } from '../network/rtspOverWebsocket/RtspClient';
 import type { TransportFactory } from '../network/rtspOverWebsocket/RtspClient';
 import { StreamPlayer } from '../interface/StreamPlayer';
 import type { StreamPlayerInfo } from '../interface/StreamPlayer';
 import { RTSPOverWebSocketPlayType, RTSPOverWebSocketPlayState, RTSPOverWebSocketBestshotFilter, RTSPOverWebSocketPlaySpeed, type RTSPOverWebSocketPlaySpeedEntry } from './RTSPOverWebSocketTypes';
 import * as panelStyles from './panelStyles';
-import { parseOnvifVideoAnalyticsFrame, parseOnvifVideoAnalyticsFrameFromValue, type OnvifVideoAnalyticsFrame } from '../util/onvifMetadata';
-import { OnvifOverlay } from '../components/ui/onvifOverlay/OnvifOverlay';
+import {
+  parseOnvifBoxTemperatureReadings,
+  parseOnvifBoxTemperatureReadingsFromValue,
+  parseOnvifTemperatureDifferenceEvents,
+  parseOnvifTemperatureDifferenceEventsFromValue,
+  parseOnvifMotionDetectionEvents,
+  parseOnvifMotionDetectionEventsFromValue,
+  parseOnvifTemperatureAlarmEvents,
+  parseOnvifTemperatureAlarmEventsFromValue,
+  parseOnvifEarlyFireDetectionEvents,
+  parseOnvifEarlyFireDetectionEventsFromValue,
+  parseOnvifDigitalInputEvents,
+  parseOnvifDigitalInputEventsFromValue,
+  parseOnvifRelayEvents,
+  parseOnvifRelayEventsFromValue,
+  parseOnvifAudioDetectionEvents,
+  parseOnvifAudioDetectionEventsFromValue,
+  parseOnvifVideoAnalyticsFrame,
+  parseOnvifVideoAnalyticsFrameFromValue,
+  type OnvifBoxTemperatureReading,
+  type OnvifTemperatureDifferenceEvent,
+  type OnvifMotionDetectionEvent,
+  type OnvifTemperatureAlarmEvent,
+  type OnvifEarlyFireDetectionEvent,
+  type OnvifDigitalInputEvent,
+  type OnvifRelayEvent,
+  type OnvifAudioDetectionEvent,
+  type OnvifVideoAnalyticsFrame
+} from '../util/onvifMetadata';
+import { OnvifOverlay, type OnvifTemperatureDifferenceState, type EarlyFireDetectionOverlayRule, type OnvifTemperatureRoi, type OnvifTemperatureAlarmState, type OnvifMotionDetectionRoi } from '../components/ui/onvifOverlay/OnvifOverlay';
 import { createSwitch, type SwitchController } from '../components/ui/switch/Switch';
 import { FISHEYE_DEWARP_MODES, resolveFisheyeOptions, type FisheyeDewarpMode, type FisheyeOptions, type ResolvedFisheyeOptions } from '../util/fisheyeDewarp';
 import { FisheyeDewarpView, type FisheyeDewarpSource } from '../util/FisheyeDewarpView';
@@ -204,6 +232,16 @@ export class RTSPOverWebSocket extends HTMLElement {
   private _limitWidth: number | null = null;
   private _limitHeight: number | null = null;
   private _android = false;
+  private _temperatureDetection = false;
+  private _temperatureDifference = false;
+  private _earlyFireDetection = false;
+  private _temperatureRoiEnable = false;
+  private _motionDetection = false;
+  /** REQ-PLY-138: `attributes.cgi`'s device-wide `Eventsource/Support/ROIType`
+   *  (`"Polygon"`/`"Rectangle"`) -- see the `motionDetectionRoiType` property
+   *  setter's own comment for why this defaults to `'Polygon'` rather than
+   *  `'Rectangle'`. */
+  private _motionDetectionRoiType: 'Rectangle' | 'Polygon' = 'Polygon';
   // Per-component console.log tracing config -- see util/debugLog.ts and
   // docs/player/01-elements-interface-exceptions.md. Read once at play()
   // time via `info.debug` (mirrors most other attributes' "set before
@@ -313,6 +351,62 @@ export class RTSPOverWebSocket extends HTMLElement {
   onvifOverlayRowElement?: HTMLElement | null;
   onvifOverlayStateElement?: HTMLElement | null;
   hasReceivedOnvifMetadata?: boolean;
+  /** REQ-PLY-121: "Onvif Event" group (Smoke + Early Fire Detection rows),
+   *  requested directly by the user -- replaces `onvifOverlayRowElement`
+   *  above for a channel whose `earlyFireDetection` property is `true`; see
+   *  `applyOnvifEventMenuStructure()`. */
+  onvifEventGroupElement?: HTMLElement | null;
+  smokeRowElement?: HTMLElement | null;
+  smokeSwitch?: SwitchController | null;
+  fireRowElement?: HTMLElement | null;
+  fireSwitch?: SwitchController | null;
+  earlyFireDetectionRowElement?: HTMLElement | null;
+  earlyFireDetectionSwitch?: SwitchController | null;
+  /** Motion Detection row (Onvif Event context-menu group, requested
+   *  directly by the user) -- unlike Smoke/Fire/Early Fire Detection above,
+   *  NOT capability-gated: shown unconditionally for every channel, per
+   *  explicit user answer, alongside whichever of `onvifOverlayRowElement`
+   *  (renamed "Object Detection") or the Smoke/Fire/Early Fire Detection
+   *  rows is currently showing -- see `applyOnvifEventMenuStructure()`. */
+  motionDetectionRowElement?: HTMLElement | null;
+  motionDetectionSwitch?: SwitchController | null;
+  /** "Fire Detection" row (Onvif Event context-menu group, REQ-PLY-141,
+   *  requested directly by the user) -- same "NOT capability-gated, always
+   *  shown" shape as `motionDetectionRowElement` above, per explicit user
+   *  answer ("Motion Detection과 같이", i.e. the same placement/independent-row
+   *  behavior). Deliberately a standalone row, not folded into the
+   *  pre-existing "Early Fire Detection" row's own switch -- see
+   *  `onvifMetadata.ts`'s `OnvifEarlyFireDetectionEvent`'s own "Naming note"
+   *  for why the two features stay independent despite the ONVIF topic name
+   *  overlap. */
+  fireDetectionRowElement?: HTMLElement | null;
+  fireDetectionSwitch?: SwitchController | null;
+  /** "Digital Input"/"Relay"/"Audio Detection" rows (Onvif Event
+   *  context-menu group, REQ-PLY-142, requested directly by the user) --
+   *  same "NOT capability-gated, own independent row" shape as
+   *  `fireDetectionRowElement` above, per explicit user answer (asked
+   *  directly: three separate rows, not one combined row). */
+  digitalInputRowElement?: HTMLElement | null;
+  digitalInputSwitch?: SwitchController | null;
+  relayRowElement?: HTMLElement | null;
+  relaySwitch?: SwitchController | null;
+  audioDetectionRowElement?: HTMLElement | null;
+  audioDetectionSwitch?: SwitchController | null;
+  /** The Early Fire Detection rule catalog (`RuleIndex` -> full rule,
+   *  including its `coordinates`), fetched once by the consuming page (in
+   *  reaction to this element's own 'earlyfiredetectionshow' event, since
+   *  this element has no `eventsources.cgi` access of its own -- same
+   *  reasoning as `temperatureDifferenceRuleCatalog`) and set here through
+   *  the `earlyFireDetectionRules` property setter. */
+  earlyFireDetectionRuleCatalog?: Map<number, EarlyFireDetectionRule> | null;
+  /** The most recent live reading per rule (`RuleIndex` -> reading), set
+   *  through the `earlyFireDetectionReadings` property setter -- **replaced
+   *  wholesale on every call**, unlike `onvifTemperatureReadingsByItemId`'s
+   *  own "accumulate, never remove" shape: one
+   *  `action=check` poll response already reports every currently-configured
+   *  rule's reading together (not one rule per message the way Radiometry's
+   *  `ItemID` messages arrive), so there's nothing to merge across polls. */
+  earlyFireDetectionReadingsByIndex?: Map<number, EarlyFireDetectionReading> | null;
   onvifVideoIntrinsicSize?: { width: number; height: number } | null;
   /** The most recently parsed frame, cached regardless of whether it was
    *  actually drawable at the time (see `renderOnvifOverlay()`'s own
@@ -322,6 +416,133 @@ export class RTSPOverWebSocket extends HTMLElement {
    *  arrive, which real ONVIF analytics streams don't send at a
    *  predictable/frequent rate. */
   onvifLastFrame?: OnvifVideoAnalyticsFrame | null;
+  /** Radiometry Min/Max readings (Temperature context-menu group, requested
+   *  directly by the user), keyed by `ItemID` -- independent of
+   *  `onvifLastFrame`, since a device can send one without the other.
+   *  **Accumulated across messages, not replaced wholesale** like
+   *  `onvifLastFrame` is: a real multi-area-configured device was found live
+   *  to send one `ItemID`'s reading per metadata message (alternating
+   *  between areas over successive messages), not all areas batched into a
+   *  single message -- caching only the *latest* message the way
+   *  `onvifLastFrame` does would make every other area's dots disappear the
+   *  instant a different area's message arrived. Entries are never removed
+   *  once set (same "no staleness/expiry" acceptance as the box overlay's
+   *  own documented gap, `docs/ROADMAP.md` M-4) -- if a device stops
+   *  reporting a previously-seen `ItemID` (area reconfigured/removed), its
+   *  last-known dots keep showing until the next `stop()`/reconnect. */
+  onvifTemperatureReadingsByItemId?: Map<string, OnvifBoxTemperatureReading> | null;
+  /** REQ-PLY-135: "Coordinate"/"Difference" (and the new "Temperature" row,
+   *  REQ-PLY-134) no longer live in a standalone "Temperature" group -- they
+   *  were folded into "Onvif Event" as flat sibling rows, same level as
+   *  "Object Detection"/"Smoke"/"Fire"/"Early Fire Detection"/
+   *  "Motion Detection". Each row's own visibility is still gated
+   *  independently by its own capability (`_temperatureDetection`/
+   *  `_temperatureDifference`, confirmed live as two genuinely independent
+   *  `attributes.cgi` flags) *and*, jointly, by `_temperatureRoiEnable` (the
+   *  live `eventsources.cgi` `Enable` flag) -- see `applyTemperatureMenuState()`.
+   *  Both `temperatureDetection`/`temperatureDifference` are set directly by
+   *  the consuming page (`wisenet-camera-discovery`'s `device.ts`, mirroring
+   *  how `android` is set) after matching their own per-channel
+   *  `attributes.cgi` flag, since this element has no `attributes.cgi` access
+   *  of its own. */
+  temperatureCoordinateRowElement?: HTMLElement | null;
+  temperatureCoordinateSwitch?: SwitchController | null;
+  temperatureDifferenceRowElement?: HTMLElement | null;
+  temperatureDifferenceSwitch?: SwitchController | null;
+  /** The Temperature Difference rule catalog (`RuleName` -> full rule,
+   *  including its `ThresholdTemperature`), fetched once by the consuming
+   *  page via `SunapiManager.getTemperatureDifferenceRules()` and set here
+   *  through the `temperatureDifferenceRules` property -- this element has
+   *  no `eventsources.cgi` access of its own, same reasoning as
+   *  `temperatureDetection`/`temperatureRoiCatalog` above. Looked up by
+   *  `RuleName` when a live `tns1:RuleEngine/Detection/TemperatureDifference`
+   *  event arrives, since that event itself carries no threshold value. */
+  temperatureDifferenceRuleCatalog?: Map<string, TemperatureDifferenceRule> | null;
+  /** Currently-active (`State === true`) Temperature Difference rules, keyed
+   *  by `RuleName` -- same accumulate-per-key shape as
+   *  `onvifTemperatureReadingsByItemId` above and for the same reason
+   *  (multiple rules can be independently active at once, per the user's
+   *  explicit choice to show every active rule simultaneously rather than
+   *  only the most recent). **Revised, requested directly by the user**: a
+   *  real device's `TemperatureDifference` event is one-shot -- `State` is
+   *  always `true`, it never sends a matching `false` the way this field's
+   *  original design assumed -- so an entry is now removed by its own
+   *  `onvifTemperatureDifferenceExpiryTimers` timeout instead of waiting for
+   *  an inactive event that will never arrive; see
+   *  `mergeTemperatureDifferenceEvents()`'s own doc comment. */
+  onvifActiveTemperatureDifferenceStates?: Map<string, OnvifTemperatureDifferenceState> | null;
+  /** One pending auto-expiry `setTimeout` handle per currently-active
+   *  `RuleName`, mirroring `onvifActiveTemperatureDifferenceStates`'s own
+   *  keying -- see that field's own comment and
+   *  `mergeTemperatureDifferenceEvents()` for why this exists. Cleared (both
+   *  the timer and the map entry) in `stop()`/`disconnectedCallback` so a
+   *  stopped/torn-down session can't fire a stale removal + `renderOnvifOverlay()`
+   *  call later. */
+  onvifTemperatureDifferenceExpiryTimers?: Map<string, ReturnType<typeof setTimeout>> | null;
+  /** Currently-active Motion Detection windows, keyed by `windowIndex` --
+   *  same accumulate-per-key, remove-on-inactive shape as
+   *  `onvifActiveTemperatureDifferenceStates` above, per explicit user
+   *  answer (an inactive window's label/border contribution should disappear
+   *  immediately, not linger or time out). Added when a window's live
+   *  `Motion`/`State` event turns active, removed when it turns inactive --
+   *  see `mergeMotionDetectionEvents()`. */
+  onvifActiveMotionDetectionWindows?: Map<number, true> | null;
+  /** The Motion Detection ROI catalog (REQ-PLY-136), keyed by `roiIndex` --
+   *  fetched once by the consuming page via
+   *  `SunapiManager.getMotionDetectionConfig()` (this element has no
+   *  `eventsources.cgi` access of its own, same reasoning as
+   *  `temperatureDifferenceRuleCatalog`) and set here through the
+   *  `motionDetectionRois` property setter. Never removed once set -- same
+   *  "static per-channel config" staleness acceptance
+   *  `temperatureRoiCatalog`/`earlyFireDetectionRuleCatalog` already have. */
+  motionDetectionRoiCatalog?: Map<number, MotionDetectionRoi> | null;
+  /** REQ-PLY-134/135: the "Temperature" row (folded into "Onvif Event",
+   *  REQ-PLY-135) and the live `Enable` flag gating it plus the pre-existing
+   *  "Coordinate"/"Difference" rows -- see `temperatureRoiEnable`'s own
+   *  setter comment. `temperatureRoiCatalog` is the static ROI catalog
+   *  (`areaName` -> full ROI, including its `coordinates`), fetched once by
+   *  the consuming page via `SunapiManager.getBoxTemperatureDetectionConfig()`
+   *  and set here through the `temperatureRois` property -- this element has
+   *  no `eventsources.cgi` access of its own, same reasoning as
+   *  `temperatureDifferenceRuleCatalog` above. Keyed by `areaName`, not
+   *  `roiIndex`, since that's the join key a live `TemperatureAlarm` event is
+   *  matched against (see `onvifMetadata.ts`'s `OnvifTemperatureAlarmEvent`'s
+   *  own doc comment). */
+  temperatureRoiRowElement?: HTMLElement | null;
+  temperatureRoiSwitch?: SwitchController | null;
+  temperatureRoiCatalog?: Map<string, BoxTemperatureDetectionRoi> | null;
+  /** Each area's latest known `TemperatureAlarm` state, keyed by `areaName`
+   *  -- unlike `onvifActiveTemperatureDifferenceStates`'s remove-on-inactive
+   *  (now auto-expiry, see that field's own comment) shape, this **always
+   *  replaces, never deletes**: every known area needs to keep showing its
+   *  last known color (red/green), not disappear once it stops alarming --
+   *  see `mergeTemperatureAlarmEvents()`. */
+  onvifTemperatureAlarmStatesByAreaName?: Map<string, boolean> | null;
+  /** Currently-active Fire Detection rule names (REQ-PLY-141), keyed by
+   *  `RuleName` -- same accumulate-per-key, remove-on-inactive shape as
+   *  `onvifActiveMotionDetectionWindows` above (this event is confirmed
+   *  genuinely bidirectional by the user, not one-shot like Temperature
+   *  Difference -- see `onvifMetadata.ts`'s `OnvifEarlyFireDetectionEvent`'s
+   *  own doc comment -- so no auto-expiry workaround is needed). Added when
+   *  a rule's live `State` event turns active, removed when it turns
+   *  inactive -- see `mergeFireDetectionEvents()`. */
+  onvifActiveFireDetectionRuleNames?: Map<string, true> | null;
+  /** Currently-active Digital Input alarm IDs (REQ-PLY-142), keyed by
+   *  `AlarmInID` -- same accumulate-per-key, remove-on-inactive shape as
+   *  `onvifActiveFireDetectionRuleNames` above. See
+   *  `mergeDigitalInputEvents()`. */
+  onvifActiveDigitalInputIds?: Map<string, true> | null;
+  /** Currently-active Relay tokens (REQ-PLY-142), keyed by `RelayToken` --
+   *  same shape as `onvifActiveDigitalInputIds` above. See
+   *  `mergeRelayEvents()`. */
+  onvifActiveRelayTokens?: Map<string, true> | null;
+  /** Currently-active Audio Detection source tokens (REQ-PLY-142), keyed by
+   *  `AudioSourceToken` (falling back to the empty string when the event
+   *  carries none, same "still lets a later message update the one entry in
+   *  place" reasoning `onvifTemperatureReadingsByItemId`'s own field comment
+   *  already documents for a similarly optional key) -- same shape as
+   *  `onvifActiveDigitalInputIds` above. See `mergeAudioDetectionEvents()`. */
+  onvifActiveAudioDetectionTokens?: Map<string, true> | null;
   /** `rtspOverWebSocketWrapperElement`'s box size, kept in sync by
    *  `onvifResizeObserver` instead of being read (`clientWidth`/
    *  `clientHeight`) directly inside `renderOnvifOverlay()` on every single
@@ -2583,6 +2804,274 @@ export class RTSPOverWebSocket extends HTMLElement {
     if (this._android) this.setAttribute('channel', null as unknown as string);
   }
 
+  /** "Coordinate" row (Radiometry Min/Max coordinate overlay, see
+   *  `docs/player/10-onvif-metadata-overlay.md`) -- gates its own visibility,
+   *  jointly with `temperatureRoiEnable` (REQ-PLY-134/135; the row itself now
+   *  lives inside "Onvif Event", not a standalone "Temperature" group, see
+   *  `applyTemperatureMenuState()`). Plain property (not routed through
+   *  `attributeChangedCallback`), same shape as `android` above -- the
+   *  consuming page sets this directly with a real boolean after reading
+   *  `attributes.cgi`'s per-channel `BoxTemperatureDetection`, not via
+   *  `setAttribute()`. */
+  get temperatureDetection(): boolean {
+    return this._temperatureDetection;
+  }
+  /** Real bug, reported directly by the user: switching to a channel/device
+   *  that does NOT support Box Temperature Detection left the *previous*
+   *  channel's Min/Max dots/labels visible and the "Coordinate" switch still
+   *  showing "On" -- `applyTemperatureMenuState()` (still called below) only
+   *  ever hid the *menu row*, never the already-rendered `OnvifOverlay`
+   *  content or the switch's own on/off indicator, since nothing forced
+   *  either of those on a capability *loss* specifically (`RTSPOverWebSocket
+   *  .stop()` already does the equivalent cleanup, but a channel switch
+   *  doesn't necessarily go through `stop()` at all -- `device.ts`'s
+   *  `initSunapiManager()` re-detects capability and re-sets this property
+   *  independently of whether the stream itself was ever stopped). On a
+   *  `true` -> `false` transition specifically (capability actually lost,
+   *  not just "still false"), this now also: clears
+   *  `onvifTemperatureReadingsByItemId` (so a later `render()` -- see
+   *  `renderOnvifOverlay()` -- has nothing stale to redraw once the overlay
+   *  is shown again), force-hides the overlay via `setTemperatureVisible(false)`
+   *  regardless of the switch's last user-set value, and resets the switch's
+   *  own visual state back to Off via `setValue()` (which does not fire
+   *  `onChange`, so this doesn't loop back into `setTemperatureVisible`
+   *  redundantly) so a later channel that *does* support Coordinate starts
+   *  from a clean, correctly-labeled Off state instead of showing a stale
+   *  "On" nobody actually clicked. */
+  set temperatureDetection(v: boolean | undefined) {
+    const next = v === true;
+    if (this._temperatureDetection && !next) {
+      this.onvifTemperatureReadingsByItemId?.clear();
+      this.temperatureCoordinateSwitch?.setValue(false);
+      this.onvifOverlay?.setTemperatureVisible(false);
+    }
+    this._temperatureDetection = next;
+    this.applyTemperatureMenuState();
+  }
+
+  /** "Difference" row (Onvif Event group, REQ-PLY-135) -- same shape as
+   *  `temperatureDetection` above, gating its own row jointly with
+   *  `temperatureRoiEnable` (see `applyTemperatureMenuState()`). The
+   *  consuming page sets this after reading `attributes.cgi`'s per-channel
+   *  `TemperatureDifference` flag. */
+  get temperatureDifference(): boolean {
+    return this._temperatureDifference;
+  }
+  /** Same real bug/fix shape as `temperatureDetection` above, reported in the
+   *  same report: a channel switch losing Temperature Difference support
+   *  left the previous channel's active-rule banner and "Difference" switch
+   *  state behind. On a `true` -> `false` transition, this also clears
+   *  `onvifActiveTemperatureDifferenceStates` (`.clear()`, not reassigned to
+   *  `null`/`undefined` -- `renderOnvifOverlay()`'s own early-return guard
+   *  checks this Map's *existence*, not its size, specifically so the one
+   *  render call that empties it still reaches `OnvifOverlay` and actually
+   *  shrinks `differenceBadgePool` to nothing; reassigning to `null` here
+   *  would skip that and leave stale pooled badge elements sitting hidden in
+   *  the DOM instead of removed) and `temperatureDifferenceRuleCatalog`
+   *  (the old catalog belongs to the previous channel's rules and would
+   *  otherwise let a same-named `RuleName` on the new channel resolve to the
+   *  wrong threshold), force-hides the banner, and resets the "Difference"
+   *  switch to Off -- same reasoning as `temperatureDetection`'s own comment
+   *  above for why each of these three matters independently. */
+  set temperatureDifference(v: boolean | undefined) {
+    const next = v === true;
+    if (this._temperatureDifference && !next) {
+      this.onvifActiveTemperatureDifferenceStates?.clear();
+      this.temperatureDifferenceRuleCatalog = null;
+      this.temperatureDifferenceSwitch?.setValue(false);
+      this.onvifOverlay?.setDifferenceVisible(false);
+      this.renderOnvifOverlay();
+    }
+    this._temperatureDifference = next;
+    this.applyTemperatureMenuState();
+  }
+
+  /** The Temperature Difference rule catalog -- see
+   *  `temperatureDifferenceRuleCatalog`'s own field comment. Accepts a plain
+   *  array (what `SunapiManager.getTemperatureDifferenceRules()` resolves
+   *  with) rather than a `Map`, matching every other property on this
+   *  element that takes structured data from the consuming page (e.g.
+   *  `debug`) -- a `Map` isn't constructible from markup/JSON the way an
+   *  array is, and this element has no other reason to expose its internal
+   *  `Map` representation as the property's own type. */
+  set temperatureDifferenceRules(rules: TemperatureDifferenceRule[] | undefined) {
+    this.temperatureDifferenceRuleCatalog = new Map((rules ?? []).map((rule) => [rule.ruleName, rule]));
+  }
+
+  /** REQ-PLY-134/135: the live `Enable` flag from
+   *  `/stw-cgi/eventsources.cgi?msubmenu=boxtemperaturedetection&action=view`,
+   *  set by the consuming page after
+   *  `SunapiManager.getBoxTemperatureDetectionConfig()` resolves (this
+   *  element has no `eventsources.cgi` access of its own, same reasoning as
+   *  `temperatureDifferenceRuleCatalog` above) -- gates all three
+   *  Temperature-related rows now folded into "Onvif Event"
+   *  (`applyTemperatureMenuState()`): "Coordinate" and "Difference" require
+   *  this flag *in addition to* (not instead of) their own existing
+   *  `attributes.cgi`-based `temperatureDetection`/`temperatureDifference`
+   *  flags, while the new "Temperature" row has no `attributes.cgi`
+   *  capability of its own -- this flag is its only gate. Per explicit user
+   *  answer: unlike `temperatureDetection`/`temperatureDifference` (each only
+   *  resets its own row), this flag is a shared master switch for all three,
+   *  so its own `true` -> `false` transition runs the *union* of what those
+   *  two setters' own transitions already do, plus resetting the new
+   *  "Temperature" row itself. */
+  get temperatureRoiEnable(): boolean {
+    return this._temperatureRoiEnable;
+  }
+  set temperatureRoiEnable(v: boolean | undefined) {
+    const next = v === true;
+    if (this._temperatureRoiEnable && !next) {
+      this.onvifTemperatureReadingsByItemId?.clear();
+      this.temperatureCoordinateSwitch?.setValue(false);
+      this.onvifOverlay?.setTemperatureVisible(false);
+      this.onvifActiveTemperatureDifferenceStates?.clear();
+      this.temperatureDifferenceRuleCatalog = null;
+      this.temperatureDifferenceSwitch?.setValue(false);
+      this.onvifOverlay?.setDifferenceVisible(false);
+      this.temperatureRoiCatalog = null;
+      this.onvifTemperatureAlarmStatesByAreaName?.clear();
+      this.temperatureRoiSwitch?.setValue(false);
+      this.onvifOverlay?.setTemperatureRoiVisible(false);
+      this.renderOnvifOverlay();
+    }
+    this._temperatureRoiEnable = next;
+    this.applyTemperatureMenuState();
+  }
+
+  /** The Box Temperature Detection ROI catalog -- see
+   *  `temperatureRoiCatalog`'s own field comment. Same plain-array-from-the-
+   *  consuming-page shape as `temperatureDifferenceRules`/`earlyFireDetectionRules`
+   *  above. */
+  set temperatureRois(rois: BoxTemperatureDetectionRoi[] | undefined) {
+    this.temperatureRoiCatalog = new Map((rois ?? []).map((roi) => [roi.areaName, roi]));
+    this.renderOnvifOverlay();
+  }
+
+  /** REQ-PLY-121: "Onvif Event" context-menu group -- gates
+   *  `applyOnvifEventMenuStructure()`'s choice between the plain flat
+   *  "ONVIF Event" toggle and the "Onvif Event" group (Smoke + Fire + Early
+   *  Fire Detection rows). Same shape as `temperatureDetection` above: the
+   *  consuming page sets this directly with a real boolean after reading
+   *  `attributes.cgi`'s per-channel `EarlyFireDetection`, not via
+   *  `setAttribute()`. Unlike an earlier version, this no longer touches
+   *  `OnvifOverlay` directly for `smokeVisible`/`fireVisible` -- those are
+   *  driven purely by their own switches now (REQ-PLY-128), not gated by
+   *  this capability flag at all. */
+  get earlyFireDetection(): boolean {
+    return this._earlyFireDetection;
+  }
+  set earlyFireDetection(v: boolean | undefined) {
+    const next = v === true;
+    // REQ-PLY-127's own pattern (Temperature group), applied here too: a
+    // channel switch that loses this capability must reset the group's
+    // switches/overlay/cached data, not just re-hide the group itself --
+    // otherwise a channel that no longer advertises EarlyFireDetection could
+    // still show a stale box/poll left over from the previous channel.
+    if (this._earlyFireDetection && !next) {
+      this.stopEarlyFireDetection();
+    }
+    // Real bug, found via review: a false->true transition (e.g. switching
+    // to an EarlyFireDetection-capable channel while the flat "Object
+    // Detection" row's own toggle was left On on a previous, non-capable
+    // channel) left `onvifOverlaySwitch`/`OnvifOverlay.visible` stale at
+    // `true`. `applyOnvifEventMenuStructure()` below only hides that row
+    // (`display:none`), it doesn't reset the switch's own value or the
+    // underlying flag -- so with `smokeVisible`/`fireVisible` both still
+    // Off, `OnvifOverlay.render()`'s filter (`smokeVisible || fireVisible ?
+    // filtered : allObjects`) fell through to the unfiltered branch and kept
+    // drawing every detected object's box/label, even though the menu now
+    // shows "Smoke"/"Fire"/"Early Fire Detection" all reading Off. Same
+    // "switch value doesn't imply onChange" reset shape `stopEarlyFireDetection()`
+    // already uses for those three switches.
+    if (!this._earlyFireDetection && next) {
+      this.onvifOverlaySwitch?.setValue(false);
+      this.onvifOverlay?.setVisible(false);
+    }
+    this._earlyFireDetection = next;
+    this.applyOnvifEventMenuStructure();
+  }
+
+  /** The Early Fire Detection rule catalog -- see
+   *  `earlyFireDetectionRuleCatalog`'s own field comment. Same
+   *  array-not-Map shape as `temperatureDifferenceRules` above, for the same
+   *  reason. */
+  set earlyFireDetectionRules(rules: EarlyFireDetectionRule[] | undefined) {
+    this.earlyFireDetectionRuleCatalog = new Map((rules ?? []).map((rule) => [rule.ruleIndex, rule]));
+    this.renderOnvifOverlay();
+  }
+
+  /** The Early Fire Detection live readings -- see
+   *  `earlyFireDetectionReadingsByIndex`'s own field comment on why this
+   *  replaces wholesale rather than merging. */
+  set earlyFireDetectionReadings(readings: EarlyFireDetectionReading[] | undefined) {
+    this.earlyFireDetectionReadingsByIndex = new Map((readings ?? []).map((reading) => [reading.ruleIndex, reading]));
+    this.renderOnvifOverlay();
+  }
+
+  /** REQ-PLY-136: gates the "Motion Detection" row's own visibility --
+   *  requested directly by the user, revising REQ-PLY-131's original
+   *  always-shown-for-every-channel design. Same shape as
+   *  `temperatureDetection`/`earlyFireDetection` above: the consuming page
+   *  sets this directly with a real boolean after reading `attributes.cgi`'s
+   *  `VA.MotionDetection` (`<attribute name="VA.MotionDetection" type="bool"
+   *  value="True".../>`), not via `setAttribute()` -- this element has no
+   *  `attributes.cgi` access of its own. */
+  get motionDetection(): boolean {
+    return this._motionDetection;
+  }
+  set motionDetection(v: boolean | undefined) {
+    const next = v === true;
+    // Same capability-loss cleanup shape as `temperatureDetection`/
+    // `earlyFireDetection` above: a channel switch losing this capability
+    // must reset the row's own switch/overlay/cached data, not just re-hide
+    // the row itself.
+    if (this._motionDetection && !next) {
+      this.onvifActiveMotionDetectionWindows?.clear();
+      this.motionDetectionRoiCatalog = null;
+      this.motionDetectionSwitch?.setValue(false);
+      this.onvifOverlay?.setMotionDetectionVisible(false);
+      this.renderOnvifOverlay();
+    }
+    this._motionDetection = next;
+    this.applyOnvifEventMenuStructure();
+  }
+
+  /** The Motion Detection ROI catalog -- see `motionDetectionRoiCatalog`'s
+   *  own field comment. Same plain-array-from-the-consuming-page shape as
+   *  `temperatureRois`/`earlyFireDetectionRules` above. */
+  set motionDetectionRois(rois: MotionDetectionRoi[] | undefined) {
+    this.motionDetectionRoiCatalog = new Map((rois ?? []).map((roi) => [roi.roiIndex, roi]));
+    this.renderOnvifOverlay();
+  }
+
+  /** REQ-PLY-138, requested directly by the user: `attributes.cgi`'s
+   *  device-wide `Eventsource/Support/ROIType` decides how
+   *  `motionDetectionRois`' `coordinates` are interpreted by `OnvifOverlay`
+   *  -- `"Polygon"` (up to `attributes.cgi`'s own `Eventsource/Limit/MaxROI`
+   *  points) draws the exact polygon outline (REQ-PLY-137); `"Rectangle"`
+   *  means exactly two points, `[topLeft, bottomRight]`, drawn as a plain
+   *  axis-aligned rectangle instead (a 2-point `clip-path: polygon(...)` is
+   *  invalid CSS). This element has no `attributes.cgi` access of its own,
+   *  same reasoning as `motionDetection`/`temperatureDetection` above -- the
+   *  consuming page sets this directly after reading that flag. **Defaults
+   *  to `'Polygon'`, not `'Rectangle'`**, unlike the "if `ROIType` is
+   *  missing, treat as Rectangle" rule the *consuming page's own* detection
+   *  helper applies to a genuinely-absent `attributes.cgi` flag -- this
+   *  default only matters for a consuming page that hasn't been updated to
+   *  set this property at all yet, and REQ-PLY-137's own verified real
+   *  capture (the bug this whole property exists to correctly handle) was
+   *  itself `Polygon`-shaped, so defaulting to `'Rectangle'` here would
+   *  silently regress that already-fixed, already-tested case for exactly
+   *  the consuming pages most likely to not have this property wired up
+   *  yet. */
+  get motionDetectionRoiType(): 'Rectangle' | 'Polygon' {
+    return this._motionDetectionRoiType;
+  }
+  set motionDetectionRoiType(v: 'Rectangle' | 'Polygon' | undefined) {
+    this._motionDetectionRoiType = v === 'Rectangle' ? 'Rectangle' : 'Polygon';
+    this.renderOnvifOverlay();
+  }
+
   /** See util/debugLog.ts. Accepts either a pre-parsed `DebugConfig` object (property assignment,
    *  e.g. `el.debug = {video: true}`) or a JSON string (matching the `debug` attribute's own
    *  shape) -- unlike most other properties here, which only ever accept one shape, since a raw
@@ -3522,11 +4011,108 @@ export class RTSPOverWebSocket extends HTMLElement {
    *  metadata that arrived first. */
   private applyOnvifOverlayMenuState(): void {
     if (this.onvifOverlayRowElement === undefined || this.onvifOverlayRowElement === null) return;
-    this.onvifOverlayRowElement.style.display = 'flex';
+    // Display itself is decided by applyOnvifEventMenuStructure() ("Object
+    // Detection" row vs. the Smoke/Fire/Early Fire Detection rows, per
+    // `earlyFireDetection` -- REQ-PLY-130) -- this method only ever needs to
+    // refresh the status dot below, not fight over `style.display`.
+    this.applyOnvifEventMenuStructure();
     if (this.onvifOverlayStateElement !== undefined && this.onvifOverlayStateElement !== null) {
       const received = this.hasReceivedOnvifMetadata === true;
       this.onvifOverlayStateElement.classList.toggle('active', received);
       this.onvifOverlayStateElement.setAttribute('title', received ? 'Receiving ONVIF metadata' : 'Waiting for ONVIF metadata');
+    }
+  }
+
+  /** REQ-PLY-130 (supersedes REQ-PLY-121's own gating): the "Onvif Event"
+   *  group (`onvifEventGroupElement`) is now always shown, for every
+   *  channel, per explicit user answer -- unlike the earlier version of this
+   *  method, which chose between a flat toggle row and this group depending
+   *  on `earlyFireDetection`. What still varies per channel is *which rows*
+   *  inside the group's submenu are visible, same
+   *  always-show-the-group-hide-individual-rows shape
+   *  `applyTemperatureMenuState()` already uses for the Temperature group:
+   *  - "Object Detection" (`onvifOverlayRowElement`, the renamed former flat
+   *    toggle) shows only when `earlyFireDetection` is falsy -- a channel
+   *    with Early Fire Detection already covers its objects via the more
+   *    specific "Smoke"/"Fire" rows below, so showing both would be
+   *    redundant.
+   *  - "Smoke"/"Fire"/"Early Fire Detection" (`smokeRowElement`/
+   *    `fireRowElement`/`earlyFireDetectionRowElement`) show only when
+   *    `earlyFireDetection` is truthy -- unchanged from REQ-PLY-121/128.
+   *  - "Motion Detection" (`motionDetectionRowElement`) shows only when the
+   *    `motionDetection` capability flag (REQ-PLY-136, revising REQ-PLY-131's
+   *    original always-shown design) is truthy -- independent of
+   *    `earlyFireDetection`, gated by its own `attributes.cgi`-derived flag
+   *    instead.
+   *  `onvifOverlayRowElement`'s own default display is `flex` (a horizontal
+   *  label+controls row, see its own CSS, shared by every `.onvif-overlay-row`
+   *  sibling here), not `''`. */
+  private applyOnvifEventMenuStructure(): void {
+    if (this.onvifEventGroupElement !== undefined && this.onvifEventGroupElement !== null) {
+      this.onvifEventGroupElement.style.display = '';
+    }
+    if (this.onvifOverlayRowElement !== undefined && this.onvifOverlayRowElement !== null) {
+      this.onvifOverlayRowElement.style.display = this._earlyFireDetection ? 'none' : 'flex';
+    }
+    if (this.smokeRowElement !== undefined && this.smokeRowElement !== null) {
+      this.smokeRowElement.style.display = this._earlyFireDetection ? '' : 'none';
+    }
+    if (this.fireRowElement !== undefined && this.fireRowElement !== null) {
+      this.fireRowElement.style.display = this._earlyFireDetection ? '' : 'none';
+    }
+    if (this.earlyFireDetectionRowElement !== undefined && this.earlyFireDetectionRowElement !== null) {
+      this.earlyFireDetectionRowElement.style.display = this._earlyFireDetection ? '' : 'none';
+    }
+    if (this.motionDetectionRowElement !== undefined && this.motionDetectionRowElement !== null) {
+      this.motionDetectionRowElement.style.display = this._motionDetection ? '' : 'none';
+    }
+    // "Fire Detection" (REQ-PLY-141) -- deliberately NOT gated by any
+    // capability flag (unlike Motion Detection above), per the user's own
+    // explicit choice when asked directly: always shown for every channel,
+    // same as Motion Detection's own original REQ-PLY-131 design before it
+    // later grew `_motionDetection` capability gating.
+    if (this.fireDetectionRowElement !== undefined && this.fireDetectionRowElement !== null) {
+      this.fireDetectionRowElement.style.display = '';
+    }
+    // "Digital Input"/"Relay"/"Audio Detection" (REQ-PLY-142) -- same
+    // deliberately-not-capability-gated shape as "Fire Detection" above.
+    if (this.digitalInputRowElement !== undefined && this.digitalInputRowElement !== null) {
+      this.digitalInputRowElement.style.display = '';
+    }
+    if (this.relayRowElement !== undefined && this.relayRowElement !== null) {
+      this.relayRowElement.style.display = '';
+    }
+    if (this.audioDetectionRowElement !== undefined && this.audioDetectionRowElement !== null) {
+      this.audioDetectionRowElement.style.display = '';
+    }
+  }
+
+  /** REQ-PLY-135: "Coordinate"/"Difference"/"Temperature" no longer sit in
+   *  their own standalone group -- they're flat rows inside "Onvif Event"
+   *  now (always shown, REQ-PLY-130), so unlike the pre-REQ-PLY-135 version
+   *  of this method there is no parent-group `display` to toggle here
+   *  anymore, only each row's own. Each row's visibility is the AND of its
+   *  own `attributes.cgi` capability flag (where it has one) and
+   *  `_temperatureRoiEnable` (REQ-PLY-134, the live `eventsources.cgi`
+   *  `Enable` flag) -- confirmed live that `BoxTemperatureDetection`/
+   *  `TemperatureDifference` are independent per-channel `attributes.cgi`
+   *  flags, so a channel could in principle support one without the other;
+   *  "Temperature" has no `attributes.cgi` capability of its own, so
+   *  `_temperatureRoiEnable` is its only gate. Called from all three
+   *  setters (`temperatureDetection`/`temperatureDifference`/
+   *  `temperatureRoiEnable`) and once from `contextmenuDiv()` right after
+   *  building the rows, so a flag set either before or after the first
+   *  right-click (menu construction is lazy, on-first-right-click, same as
+   *  `applyOnvifOverlayMenuState()`'s own reasoning) is honored correctly. */
+  private applyTemperatureMenuState(): void {
+    if (this.temperatureCoordinateRowElement !== undefined && this.temperatureCoordinateRowElement !== null) {
+      this.temperatureCoordinateRowElement.style.display = this._temperatureDetection && this._temperatureRoiEnable ? '' : 'none';
+    }
+    if (this.temperatureDifferenceRowElement !== undefined && this.temperatureDifferenceRowElement !== null) {
+      this.temperatureDifferenceRowElement.style.display = this._temperatureDifference && this._temperatureRoiEnable ? '' : 'none';
+    }
+    if (this.temperatureRoiRowElement !== undefined && this.temperatureRoiRowElement !== null) {
+      this.temperatureRoiRowElement.style.display = this._temperatureRoiEnable ? '' : 'none';
     }
   }
 
@@ -3651,6 +4237,33 @@ export class RTSPOverWebSocket extends HTMLElement {
     }
   }
 
+  /** Clamps `this.contextmenuElement`'s current `left`/`top` so it stays
+   *  inside both `this`'s own local box (its containing block) and the
+   *  actual browser viewport -- see contextmenuDiv()'s boundary-clamp
+   *  comment at its original call site for the full reasoning. Factored out
+   *  so it can also be re-run after a `.submenu-trigger` row is
+   *  expanded/collapsed (the inline `.submenu` panel, not a flyout, grows/
+   *  shrinks the menu's own height in place -- see CONTEXT_MENU_AUDIO_STYLE
+   *  for why that replaced the old flyout submenu), not just once when the
+   *  menu first opens. Requires the menu to already be `display: block` to
+   *  get a real `offsetWidth`/`offsetHeight`; a no-op if the menu hasn't
+   *  been built yet. */
+  private clampContextMenuPosition(): void {
+    const el = this.contextmenuElement;
+    if (el === undefined || el === null) return;
+
+    const containerRect = this.getBoundingClientRect();
+    const viewportMaxLeft = window.innerWidth - containerRect.left - el.offsetWidth;
+    const viewportMaxTop = window.innerHeight - containerRect.top - el.offsetHeight;
+    const maxLeft = Math.max(0, Math.min(this.clientWidth - el.offsetWidth, viewportMaxLeft));
+    const maxTop = Math.max(0, Math.min(this.clientHeight - el.offsetHeight, viewportMaxTop));
+
+    const currentLeft = parseFloat(el.style.left) || 0;
+    const currentTop = parseFloat(el.style.top) || 0;
+    if (currentLeft > maxLeft) el.style.left = `${maxLeft}px`;
+    if (currentTop > maxTop) el.style.top = `${maxTop}px`;
+  }
+
   private contextmenuDiv(e?: MouseEvent): void {
     if (!this.checkStyle('.menu')) {
       this.appendStyle(panelStyles.CONTEXT_MENU_STYLE);
@@ -3660,6 +4273,8 @@ export class RTSPOverWebSocket extends HTMLElement {
       this.appendStyle(panelStyles.CONTEXT_MENU_BUTTON_STYLE);
       this.appendStyle(panelStyles.CONTEXT_MENU_AUDIO_STYLE);
       this.appendStyle(panelStyles.UI_SWITCH_STYLE);
+      this.appendStyle(panelStyles.ONVIF_MOTION_DETECTION_STYLE);
+      this.appendStyle(panelStyles.ONVIF_TEMPERATURE_DIFFERENCE_STYLE);
       this.appendStyle(panelStyles.CONTEXT_MENU_DEWARP_STYLE);
     }
 
@@ -3741,14 +4356,22 @@ export class RTSPOverWebSocket extends HTMLElement {
 
       const audioGroupElement = document.createElement('div');
       audioGroupElement.setAttribute('class', 'menu-option submenu-trigger');
+      // Header (label + arrow) lives in its own flex row, separate from
+      // `.submenu` below -- `.submenu-trigger` itself is block-level (not
+      // flex), so this header row and the inline `.submenu` panel stack
+      // vertically as ordinary block children instead of being laid out
+      // side-by-side as flex siblings. See CONTEXT_MENU_AUDIO_STYLE.
+      const audioGroupHeaderElement = document.createElement('div');
+      audioGroupHeaderElement.setAttribute('class', 'submenu-trigger-header');
       const audioGroupLabelElement = document.createElement('span');
       audioGroupLabelElement.setAttribute('class', 'submenu-trigger-label');
       audioGroupLabelElement.innerText = 'Audio';
       const audioGroupArrowElement = document.createElement('span');
       audioGroupArrowElement.setAttribute('class', 'submenu-trigger-arrow');
       audioGroupArrowElement.innerText = '›';
-      audioGroupElement.appendChild(audioGroupLabelElement);
-      audioGroupElement.appendChild(audioGroupArrowElement);
+      audioGroupHeaderElement.appendChild(audioGroupLabelElement);
+      audioGroupHeaderElement.appendChild(audioGroupArrowElement);
+      audioGroupElement.appendChild(audioGroupHeaderElement);
 
       const audioSubmenuElement = document.createElement('div');
       audioSubmenuElement.setAttribute('class', 'submenu audio-submenu');
@@ -3802,17 +4425,77 @@ export class RTSPOverWebSocket extends HTMLElement {
       this.audioVolumeRowElement = audioVolumeRowElement;
       this.audioVolumeButtons = audioVolumeButtons;
 
-      // ONVIF Event overlay toggle (REQ-PLY-115/116) -- always present (see
-      // applyOnvifOverlayMenuState()'s comment for why this is no longer
-      // hidden until metadata arrives), built via the standalone
-      // createSwitch() component rather than inline markup
-      // (docs/player/10-onvif-metadata-overlay.md). The trailing status dot
-      // mirrors the Audio group's own `audio-toggle-state-dot` convention.
+      // Real bug fix, reported directly by the user: applyAudioMenuState()
+      // was only ever called from this menu's own build/show/click flow
+      // (menu build above, toggleMenu('show') below, and the toggle-mute/
+      // data-volume click handlers further down) -- so it only ever
+      // reflected mute()/unmute()/setAudioVolume() calls made *through this
+      // menu itself*. An external caller (the host page's own Unmute
+      // button, or any other code calling .mute()/.unmute()/.volume=
+      // directly on this element) changes the real `ismute`/volume state
+      // via `changemute`/`changevolume` (dispatched from mute()/unmute()/
+      // setAudioVolume() below), but this switch never re-rendered from
+      // that -- staying on whatever it last showed until the menu happened
+      // to be rebuilt or shown again, which could show a stale "Off" for an
+      // already-unmuted stream. Listening for those two events here (`this`
+      // listening to itself -- no window-level listener, so no
+      // disconnectedCallback() teardown needed, same reasoning
+      // boundWindowClickHideMenuHandler's own comment gives for why *that*
+      // one does need it) makes the switch/volume levels live-sync with
+      // actual player state regardless of what changed it.
+      this.addEventListener('changemute', () => this.applyAudioMenuState());
+      this.addEventListener('changevolume', () => this.applyAudioMenuState());
+
+      // REQ-PLY-130, requested directly by the user: the flat "ONVIF Event"
+      // On/Off toggle is now always folded into the "Onvif Event"
+      // submenu-trigger group (unconditionally, for every channel -- unlike
+      // the earlier REQ-PLY-121 gating this replaces, see
+      // `applyOnvifEventMenuStructure()`'s own updated comment), as an
+      // "Object Detection" row (renamed from "ONVIF Event" -- it toggles the
+      // same class/likelihood box+label overlay `renderObject()` has always
+      // drawn from `tt:VideoAnalytics/tt:Frame`, so "Object Detection" names
+      // what it actually shows rather than the ONVIF wire-shape it happens
+      // to be built from). A new "Motion Detection" row joins it in the same
+      // submenu, applicable to every channel with no capability gating at
+      // all (per explicit user answer -- unlike Smoke/Fire/Early Fire
+      // Detection below, which stay gated on `earlyFireDetection`). Built
+      // via the standalone createSwitch() component rather than inline
+      // markup (docs/player/10-onvif-metadata-overlay.md). Same
+      // `.submenu-trigger`/`.submenu` shape as Audio/Temperature above.
+      const onvifEventGroupElement = document.createElement('div');
+      onvifEventGroupElement.setAttribute('class', 'menu-option submenu-trigger');
+      // See the Audio group's own header-wrapper comment above.
+      const onvifEventGroupHeaderElement = document.createElement('div');
+      onvifEventGroupHeaderElement.setAttribute('class', 'submenu-trigger-header');
+      const onvifEventGroupLabelElement = document.createElement('span');
+      onvifEventGroupLabelElement.setAttribute('class', 'submenu-trigger-label');
+      onvifEventGroupLabelElement.innerText = 'Onvif Event';
+      const onvifEventGroupArrowElement = document.createElement('span');
+      onvifEventGroupArrowElement.setAttribute('class', 'submenu-trigger-arrow');
+      onvifEventGroupArrowElement.innerText = '›';
+      onvifEventGroupHeaderElement.appendChild(onvifEventGroupLabelElement);
+      onvifEventGroupHeaderElement.appendChild(onvifEventGroupArrowElement);
+      onvifEventGroupElement.appendChild(onvifEventGroupHeaderElement);
+
+      const onvifEventSubmenuElement = document.createElement('div');
+      onvifEventSubmenuElement.setAttribute('class', 'submenu onvif-event-submenu');
+
+      // "Object Detection" row (REQ-PLY-130) -- the former flat "ONVIF
+      // Event" toggle (REQ-PLY-115/116), renamed and relocated into this
+      // submenu but otherwise unchanged: same status dot
+      // (`onvifOverlayStateElement`, "Waiting for"/"Receiving ONVIF
+      // metadata") and the same `renderObject()` box+label overlay for every
+      // detected `tt:VideoAnalytics` object. Hidden (not removed) whenever
+      // `earlyFireDetection` is `true` for this channel -- see
+      // `applyOnvifEventMenuStructure()` -- since a real Early Fire
+      // Detection device's "Smoke"/"Fire" rows below already cover its
+      // objects with a more specific filter; showing both at once would be
+      // redundant, not additive.
       const onvifOverlayRowElement = document.createElement('div');
       onvifOverlayRowElement.setAttribute('class', 'menu-option onvif-overlay-row');
       const onvifOverlayLabelElement = document.createElement('span');
       onvifOverlayLabelElement.setAttribute('class', 'onvif-overlay-label');
-      onvifOverlayLabelElement.innerText = 'ONVIF Event';
+      onvifOverlayLabelElement.innerText = 'Object Detection';
       const onvifOverlayStateElement = document.createElement('span');
       onvifOverlayStateElement.setAttribute('class', 'onvif-overlay-state-dot');
       const onvifOverlayControlsElement = document.createElement('span');
@@ -3835,15 +4518,356 @@ export class RTSPOverWebSocket extends HTMLElement {
       onvifOverlayControlsElement.appendChild(onvifOverlaySwitch.element);
       onvifOverlayRowElement.appendChild(onvifOverlayLabelElement);
       onvifOverlayRowElement.appendChild(onvifOverlayControlsElement);
-      this.menuOptionElement.appendChild(onvifOverlayRowElement);
+      onvifEventSubmenuElement.appendChild(onvifOverlayRowElement);
+
+      // "Motion Detection" row (REQ-PLY-131) -- Show/Hide toggle for the
+      // bottom-of-video "Motion Detection N" labels + blinking video border,
+      // requested directly by the user with four real `onmeta` captures as
+      // proof (see `onvifMetadata.ts`'s `OnvifMotionDetectionEvent`). Unlike
+      // Smoke/Fire/Early Fire Detection below, this row is NOT gated on
+      // `earlyFireDetection` (or any other capability) -- always present,
+      // per explicit user answer. Same Show/Hide shape as the "Early Fire
+      // Detection"/"Difference" rows (drives `OnvifOverlay`'s own rendering
+      // from data this element already accumulates in
+      // `onvifActiveMotionDetectionWindows`, not a local per-row state), not
+      // a live-object filter like Smoke/Fire.
+      const motionDetectionRowElement = document.createElement('div');
+      motionDetectionRowElement.setAttribute('class', 'menu-option onvif-overlay-row motion-detection-row');
+      const motionDetectionLabelElement = document.createElement('span');
+      motionDetectionLabelElement.setAttribute('class', 'onvif-overlay-label');
+      motionDetectionLabelElement.innerText = 'Motion Detection';
+      const motionDetectionSwitch = createSwitch({
+        initialValue: false,
+        ariaLabel: 'Toggle Motion Detection overlay',
+        onChange: (value) => {
+          this.onvifOverlay?.setMotionDetectionVisible(value);
+          // REQ-PLY-144, requested directly by the user: re-fetch the ROI
+          // catalog every time this switch turns on, not just once at
+          // connect time (`device.ts`'s own eager `if (player.motionDetection)`
+          // fetch still covers that first-toggle case) -- same
+          // "dispatch on both values, consuming page decides what to do"
+          // shape as 'earlyfiredetectionshow' above, since this element has
+          // no `eventsources.cgi` access of its own (same reasoning
+          // `temperatureDifferenceRuleCatalog`'s own field comment gives).
+          this.dispatch('motiondetectionshow', { channel: this.channel, visible: value });
+          // REQ-PLY-145, real bug fix: unconditional now, not `if (value)` --
+          // Motion Detection/Fire Detection/Digital Input/Relay/Audio
+          // Detection now all share ONE bottom label row
+          // (`OnvifOverlay.renderBottomEventLabels()`), so turning any one of
+          // them OFF must also re-render immediately to drop just that
+          // type's labels out of the shared row -- `OnvifOverlay`'s own
+          // `setMotionDetectionVisible()` no longer drives a dedicated
+          // container's `hidden` on its own (see that method's doc comment).
+          this.renderOnvifOverlay();
+        }
+      });
+      motionDetectionRowElement.appendChild(motionDetectionLabelElement);
+      motionDetectionRowElement.appendChild(motionDetectionSwitch.element);
+      onvifEventSubmenuElement.appendChild(motionDetectionRowElement);
+
+      // "Fire Detection" row (REQ-PLY-141, requested directly by the user
+      // with two real `onmeta` captures as proof) -- bottom-of-video "Fire
+      // Detection <RuleName>" labels, driven by the live
+      // `tns1:RuleEngine/Detection/EarlyFireDetection` ONVIF Event (see
+      // `onvifMetadata.ts`'s `OnvifEarlyFireDetectionEvent`). Same shape as
+      // "Motion Detection" above (not capability-gated, always present, own
+      // independent Show/Hide switch, per explicit user answer) -- a
+      // deliberately separate row from "Early Fire Detection" below despite
+      // the topic-name overlap, see that type's own "Naming note".
+      const fireDetectionRowElement = document.createElement('div');
+      fireDetectionRowElement.setAttribute('class', 'menu-option onvif-overlay-row fire-detection-row');
+      const fireDetectionLabelElement = document.createElement('span');
+      fireDetectionLabelElement.setAttribute('class', 'onvif-overlay-label');
+      fireDetectionLabelElement.innerText = 'Fire Detection';
+      const fireDetectionSwitch = createSwitch({
+        initialValue: false,
+        ariaLabel: 'Toggle Fire Detection label overlay',
+        onChange: (value) => {
+          this.onvifOverlay?.setFireDetectionVisible(value);
+          // REQ-PLY-145 -- see the Motion Detection switch's own onChange
+          // comment above for why this is now unconditional.
+          this.renderOnvifOverlay();
+        }
+      });
+      fireDetectionRowElement.appendChild(fireDetectionLabelElement);
+      fireDetectionRowElement.appendChild(fireDetectionSwitch.element);
+      onvifEventSubmenuElement.appendChild(fireDetectionRowElement);
+
+      // "Digital Input"/"Relay"/"Audio Detection" rows (REQ-PLY-142,
+      // requested directly by the user, all three found batched together in
+      // a real initial-connect `onmeta` dump alongside Motion Detection/
+      // Early Fire Detection) -- same shape as "Fire Detection" above: not
+      // capability-gated, always present, each its own independent
+      // Show/Hide switch (confirmed by explicit user answer: three separate
+      // rows, not one combined row).
+      const digitalInputRowElement = document.createElement('div');
+      digitalInputRowElement.setAttribute('class', 'menu-option onvif-overlay-row digital-input-row');
+      const digitalInputLabelElement = document.createElement('span');
+      digitalInputLabelElement.setAttribute('class', 'onvif-overlay-label');
+      digitalInputLabelElement.innerText = 'Digital Input';
+      const digitalInputSwitch = createSwitch({
+        initialValue: false,
+        ariaLabel: 'Toggle Digital Input label overlay',
+        onChange: (value) => {
+          this.onvifOverlay?.setDigitalInputVisible(value);
+          // REQ-PLY-145 -- see the Motion Detection switch's own onChange
+          // comment above for why this is now unconditional.
+          this.renderOnvifOverlay();
+        }
+      });
+      digitalInputRowElement.appendChild(digitalInputLabelElement);
+      digitalInputRowElement.appendChild(digitalInputSwitch.element);
+      onvifEventSubmenuElement.appendChild(digitalInputRowElement);
+
+      const relayRowElement = document.createElement('div');
+      relayRowElement.setAttribute('class', 'menu-option onvif-overlay-row relay-row');
+      const relayLabelElement = document.createElement('span');
+      relayLabelElement.setAttribute('class', 'onvif-overlay-label');
+      relayLabelElement.innerText = 'Relay';
+      const relaySwitch = createSwitch({
+        initialValue: false,
+        ariaLabel: 'Toggle Relay label overlay',
+        onChange: (value) => {
+          this.onvifOverlay?.setRelayVisible(value);
+          // REQ-PLY-145 -- see the Motion Detection switch's own onChange
+          // comment above for why this is now unconditional.
+          this.renderOnvifOverlay();
+        }
+      });
+      relayRowElement.appendChild(relayLabelElement);
+      relayRowElement.appendChild(relaySwitch.element);
+      onvifEventSubmenuElement.appendChild(relayRowElement);
+
+      const audioDetectionRowElement = document.createElement('div');
+      audioDetectionRowElement.setAttribute('class', 'menu-option onvif-overlay-row audio-detection-row');
+      const audioDetectionLabelElement = document.createElement('span');
+      audioDetectionLabelElement.setAttribute('class', 'onvif-overlay-label');
+      audioDetectionLabelElement.innerText = 'Audio Detection';
+      const audioDetectionSwitch = createSwitch({
+        initialValue: false,
+        ariaLabel: 'Toggle Audio Detection label overlay',
+        onChange: (value) => {
+          this.onvifOverlay?.setAudioDetectionVisible(value);
+          // REQ-PLY-145 -- see the Motion Detection switch's own onChange
+          // comment above for why this is now unconditional.
+          this.renderOnvifOverlay();
+        }
+      });
+      audioDetectionRowElement.appendChild(audioDetectionLabelElement);
+      audioDetectionRowElement.appendChild(audioDetectionSwitch.element);
+      onvifEventSubmenuElement.appendChild(audioDetectionRowElement);
+
+      // "Smoke" row -- takes over the flat toggle's own position for this
+      // channel, but filters to Smoke-classified objects only (see
+      // OnvifOverlay.setSmokeVisible()/isSmokeObject()), instead of every
+      // detected object. Independent of the "Fire" row below -- both, either,
+      // or neither can be on at once (REQ-PLY-128).
+      const smokeRowElement = document.createElement('div');
+      smokeRowElement.setAttribute('class', 'menu-option onvif-overlay-row smoke-row');
+      const smokeLabelElement = document.createElement('span');
+      smokeLabelElement.setAttribute('class', 'onvif-overlay-label');
+      smokeLabelElement.innerText = 'Smoke';
+      const smokeSwitch = createSwitch({
+        initialValue: false,
+        ariaLabel: 'Toggle Smoke object overlay',
+        onChange: (value) => {
+          this.onvifOverlay?.setSmokeVisible(value);
+          if (value) {
+            this.renderOnvifOverlay();
+          }
+        }
+      });
+      smokeRowElement.appendChild(smokeLabelElement);
+      smokeRowElement.appendChild(smokeSwitch.element);
+      onvifEventSubmenuElement.appendChild(smokeRowElement);
+
+      // "Fire" row -- REQ-PLY-128, requested directly by the user alongside
+      // two real device captures (one classified Smoke, the other Fire),
+      // proving a real Early Fire Detection device reports both as genuinely
+      // distinct detections. Same shape as "Smoke" above, filtering to
+      // Fire-classified objects only (OnvifOverlay.setFireVisible()/
+      // isFireObject()).
+      const fireRowElement = document.createElement('div');
+      fireRowElement.setAttribute('class', 'menu-option onvif-overlay-row fire-row');
+      const fireLabelElement = document.createElement('span');
+      fireLabelElement.setAttribute('class', 'onvif-overlay-label');
+      fireLabelElement.innerText = 'Fire';
+      const fireSwitch = createSwitch({
+        initialValue: false,
+        ariaLabel: 'Toggle Fire object overlay',
+        onChange: (value) => {
+          this.onvifOverlay?.setFireVisible(value);
+          if (value) {
+            this.renderOnvifOverlay();
+          }
+        }
+      });
+      fireRowElement.appendChild(fireLabelElement);
+      fireRowElement.appendChild(fireSwitch.element);
+      onvifEventSubmenuElement.appendChild(fireRowElement);
+
+      // "Early Fire Detection" row -- Show/Hide toggle for the rule
+      // coordinate/temperature overlay. Unlike Smoke/Coordinate/Difference
+      // above, turning this on needs actual SUNAPI REST calls
+      // (`eventsources.cgi`'s view/viewoptions/check), which this element
+      // has no access of its own to make (same reasoning as
+      // `temperatureDifferenceRuleCatalog`'s own field comment) -- so this
+      // only toggles the overlay's own visibility locally and dispatches
+      // 'earlyfiredetectionshow' for the consuming page to react to: fetch
+      // the rule catalog once (`earlyFireDetectionRules` property setter
+      // below) and start/stop the 1s `action=check` poll
+      // (`SunapiManager.startEarlyFireDetectionPolling()`/
+      // `stopEarlyFireDetectionPolling()`), forwarding each tick's readings
+      // back in via the `earlyFireDetectionReadings` property setter.
+      const earlyFireDetectionRowElement = document.createElement('div');
+      earlyFireDetectionRowElement.setAttribute('class', 'menu-option onvif-overlay-row early-fire-detection-row');
+      const earlyFireDetectionLabelElement = document.createElement('span');
+      earlyFireDetectionLabelElement.setAttribute('class', 'onvif-overlay-label');
+      earlyFireDetectionLabelElement.innerText = 'Early Fire Detection';
+      const earlyFireDetectionSwitch = createSwitch({
+        initialValue: false,
+        ariaLabel: 'Toggle Early Fire Detection overlay',
+        onChange: (value) => {
+          this.onvifOverlay?.setEarlyFireDetectionVisible(value);
+          if (!value) {
+            // Nothing left to show once hidden -- also drop any cached
+            // rule/reading data so a later re-show starts from a clean
+            // fetch rather than briefly flashing stale coordinates from a
+            // previous connection.
+            this.earlyFireDetectionRuleCatalog = null;
+            this.earlyFireDetectionReadingsByIndex = null;
+          }
+          this.dispatch('earlyfiredetectionshow', { channel: this.channel, visible: value });
+          if (value) {
+            this.renderOnvifOverlay();
+          }
+        }
+      });
+      earlyFireDetectionRowElement.appendChild(earlyFireDetectionLabelElement);
+      earlyFireDetectionRowElement.appendChild(earlyFireDetectionSwitch.element);
+      onvifEventSubmenuElement.appendChild(earlyFireDetectionRowElement);
+
+      // "Coordinate"/"Difference"/"Temperature" rows (REQ-PLY-135, requested
+      // directly by the user): folded in here as flat sibling rows instead
+      // of their own standalone "Temperature" submenu-trigger group -- same
+      // `.onvif-overlay-row`/`.onvif-overlay-label` layout every other row in
+      // this submenu already uses, no new CSS needed. Each stays
+      // independently capability-gated (`applyTemperatureMenuState()`,
+      // called once below alongside `applyOnvifOverlayMenuState()`/
+      // `applyOnvifEventMenuStructure()`), not tied to `earlyFireDetection`
+      // at all -- unlike Smoke/Fire/Early Fire Detection's own gating.
+      const temperatureCoordinateRowElement = document.createElement('div');
+      temperatureCoordinateRowElement.setAttribute('class', 'menu-option onvif-overlay-row temperature-coordinate-row');
+      const temperatureCoordinateLabelElement = document.createElement('span');
+      temperatureCoordinateLabelElement.setAttribute('class', 'onvif-overlay-label');
+      temperatureCoordinateLabelElement.innerText = 'Coordinate';
+      const temperatureCoordinateSwitch = createSwitch({
+        initialValue: false,
+        ariaLabel: 'Toggle Min/Max temperature coordinate overlay',
+        onChange: (value) => {
+          this.onvifOverlay?.setTemperatureVisible(value);
+          // Same reasoning as the ONVIF Event switch's own onChange above --
+          // see renderOnvifOverlay()'s comment on the three trigger points.
+          if (value) {
+            this.renderOnvifOverlay();
+          }
+        }
+      });
+      temperatureCoordinateRowElement.appendChild(temperatureCoordinateLabelElement);
+      temperatureCoordinateRowElement.appendChild(temperatureCoordinateSwitch.element);
+      onvifEventSubmenuElement.appendChild(temperatureCoordinateRowElement);
+
+      // "Difference" row (Temperature Difference rule banner, requested
+      // directly by the user) -- a second, independently capability-gated
+      // row, same shape as "Coordinate" above. Unlike Coordinate's dots
+      // (coordinate-mapped, see OnvifOverlay), Difference has no screen
+      // location of its own -- see OnvifTemperatureDifferenceState's own doc
+      // comment -- so its switch only ever toggles OnvifOverlay's
+      // fixed-position banner container.
+      const temperatureDifferenceRowElement = document.createElement('div');
+      temperatureDifferenceRowElement.setAttribute('class', 'menu-option onvif-overlay-row temperature-difference-row');
+      const temperatureDifferenceLabelElement = document.createElement('span');
+      temperatureDifferenceLabelElement.setAttribute('class', 'onvif-overlay-label');
+      temperatureDifferenceLabelElement.innerText = 'Difference';
+      const temperatureDifferenceSwitch = createSwitch({
+        initialValue: false,
+        ariaLabel: 'Toggle Temperature Difference banner',
+        onChange: (value) => {
+          this.onvifOverlay?.setDifferenceVisible(value);
+          // Same reasoning as the ONVIF Event switch's own onChange above --
+          // see renderOnvifOverlay()'s comment on the three trigger points.
+          if (value) {
+            this.renderOnvifOverlay();
+          }
+        }
+      });
+      temperatureDifferenceRowElement.appendChild(temperatureDifferenceLabelElement);
+      temperatureDifferenceRowElement.appendChild(temperatureDifferenceSwitch.element);
+      onvifEventSubmenuElement.appendChild(temperatureDifferenceRowElement);
+
+      // "Temperature" row (REQ-PLY-134, requested directly by the user, with
+      // a real device capture as proof) -- draws the configured Box
+      // Temperature Detection ROI catalog (`SunapiManager.getBoxTemperatureDetectionConfig()`,
+      // set here via the `temperatureRois` property), colored per-ROI red/
+      // green by the latest live `TemperatureAlarm` event matched by
+      // `AreaName` (`mergeTemperatureAlarmEvents()`). No `attributes.cgi`
+      // capability of its own -- `temperatureRoiEnable`'s live
+      // `eventsources.cgi` `Enable` flag is its only gate.
+      const temperatureRoiRowElement = document.createElement('div');
+      temperatureRoiRowElement.setAttribute('class', 'menu-option onvif-overlay-row temperature-roi-row');
+      const temperatureRoiLabelElement = document.createElement('span');
+      temperatureRoiLabelElement.setAttribute('class', 'onvif-overlay-label');
+      temperatureRoiLabelElement.innerText = 'Temperature';
+      const temperatureRoiSwitch = createSwitch({
+        initialValue: false,
+        ariaLabel: 'Toggle Box Temperature Detection ROI overlay',
+        onChange: (value) => {
+          this.onvifOverlay?.setTemperatureRoiVisible(value);
+          // Same reasoning as the ONVIF Event switch's own onChange above --
+          // see renderOnvifOverlay()'s comment on the three trigger points.
+          if (value) {
+            this.renderOnvifOverlay();
+          }
+        }
+      });
+      temperatureRoiRowElement.appendChild(temperatureRoiLabelElement);
+      temperatureRoiRowElement.appendChild(temperatureRoiSwitch.element);
+      onvifEventSubmenuElement.appendChild(temperatureRoiRowElement);
+
+      onvifEventGroupElement.appendChild(onvifEventSubmenuElement);
+      this.menuOptionElement.appendChild(onvifEventGroupElement);
 
       this.onvifOverlaySwitch = onvifOverlaySwitch;
       this.onvifOverlayRowElement = onvifOverlayRowElement;
       this.onvifOverlayStateElement = onvifOverlayStateElement;
-      // Covers metadata that arrived before the menu was ever built (this
-      // whole block only runs once, on the first right-click) -- see this
-      // method's own doc comment.
+      this.motionDetectionRowElement = motionDetectionRowElement;
+      this.motionDetectionSwitch = motionDetectionSwitch;
+      this.fireDetectionRowElement = fireDetectionRowElement;
+      this.fireDetectionSwitch = fireDetectionSwitch;
+      this.digitalInputRowElement = digitalInputRowElement;
+      this.digitalInputSwitch = digitalInputSwitch;
+      this.relayRowElement = relayRowElement;
+      this.relaySwitch = relaySwitch;
+      this.audioDetectionRowElement = audioDetectionRowElement;
+      this.audioDetectionSwitch = audioDetectionSwitch;
+      this.onvifEventGroupElement = onvifEventGroupElement;
+      this.smokeRowElement = smokeRowElement;
+      this.smokeSwitch = smokeSwitch;
+      this.fireRowElement = fireRowElement;
+      this.fireSwitch = fireSwitch;
+      this.earlyFireDetectionRowElement = earlyFireDetectionRowElement;
+      this.earlyFireDetectionSwitch = earlyFireDetectionSwitch;
+      this.temperatureCoordinateRowElement = temperatureCoordinateRowElement;
+      this.temperatureCoordinateSwitch = temperatureCoordinateSwitch;
+      this.temperatureDifferenceRowElement = temperatureDifferenceRowElement;
+      this.temperatureDifferenceSwitch = temperatureDifferenceSwitch;
+      this.temperatureRoiRowElement = temperatureRoiRowElement;
+      this.temperatureRoiSwitch = temperatureRoiSwitch;
+      // Covers metadata/capability flags set before the menu was ever built
+      // (this whole block only runs once, on the first right-click).
       this.applyOnvifOverlayMenuState();
+      this.applyOnvifEventMenuStructure();
+      this.applyTemperatureMenuState();
 
       this.contextmenuElement.appendChild(this.menuOptionElement);
       this.ensureRTSPOverWebSocketWrapper().appendChild(this.contextmenuElement);
@@ -3861,6 +4885,26 @@ export class RTSPOverWebSocket extends HTMLElement {
 
       this.menuOptionElement.addEventListener('click', (ev: Event) => {
         const target = ev.target as HTMLElement;
+
+        // Audio/Onvif Event/Temperature group headers (`.submenu-trigger`)
+        // now expand their `.submenu` inline in place instead of a
+        // hover-revealed flyout (see CONTEXT_MENU_AUDIO_STYLE) -- clicking
+        // the header row itself (not a row already inside its expanded
+        // `.submenu`, which has its own click handling further down) just
+        // toggles `.expanded`. `stopPropagation()` here is required, not
+        // cosmetic: every click inside this menu bubbles up to
+        // `boundWindowClickHideMenuHandler` below, which closes the whole
+        // menu on any window click -- without it, clicking a header to
+        // expand it would immediately close the menu it was trying to
+        // expand.
+        const submenuTrigger = target.closest('.submenu-trigger') as HTMLElement | null;
+        if (submenuTrigger !== null && target.closest('.submenu') === null) {
+          ev.stopPropagation();
+          submenuTrigger.classList.toggle('expanded');
+          this.clampContextMenuPosition();
+          return;
+        }
+
         const label = target.innerHTML.toLowerCase();
 
         if (label === 'channel') {
@@ -3972,21 +5016,20 @@ export class RTSPOverWebSocket extends HTMLElement {
       toggleMenu('show');
       // Refresh the Audio group before measuring below — showing/hiding
       // the volume row changes the menu's actual height, which the
-      // boundary clamp needs to already account for.
+      // boundary clamp needs to already account for. Every `.submenu`
+      // group starts collapsed on a fresh open (see the click handler
+      // below), so no equivalent refresh is needed for Onvif Event/
+      // Temperature here.
       this.applyAudioMenuState();
 
-      // Clamp so a right-click near the container's right/bottom edge
-      // doesn't push the menu outside it. `.menu`'s containing block is
-      // this host element itself (`this.style.position = 'relative'`, set
-      // once elsewhere for all the absolute-positioned overlay panels —
-      // statistics/minimap/contextmenu), so measure against `this`'s own
-      // box rather than the viewport. Requires the menu to already be
-      // `display: block` (toggleMenu('show') above) to get a real
-      // offsetWidth/offsetHeight.
-      const maxLeft = Math.max(0, this.clientWidth - el.offsetWidth);
-      const maxTop = Math.max(0, this.clientHeight - el.offsetHeight);
-      if (e.offsetX > maxLeft) el.style.left = `${maxLeft}px`;
-      if (e.offsetY > maxTop) el.style.top = `${maxTop}px`;
+      // Clamp so a right-click near the container's right/bottom edge (or
+      // one whose host box extends past the actual browser viewport —
+      // narrow window, or one tile inside a multi-camera grid) doesn't
+      // push the menu outside it. See clampContextMenuPosition()'s own
+      // comment for the full reasoning; also re-run after every
+      // `.submenu-trigger` expand/collapse below, since that changes the
+      // menu's height in place.
+      this.clampContextMenuPosition();
     }
 
     // legacy: `window.event.returnValue = false;` — relies on the deprecated
@@ -4556,6 +5599,13 @@ export class RTSPOverWebSocket extends HTMLElement {
       // metadata frame. Falls back to the string path only when `jsonValue`
       // isn't present (e.g. a caller invoking this directly without going
       // through `MetaDataParser`).
+      // Radiometry Min/Max reading (Temperature group, requested directly by
+      // the user) is a structurally different ONVIF *Event* shape
+      // (tt:Event/wsnt:NotificationMessage), not a tt:VideoAnalytics frame --
+      // mutually exclusive with the frame parse above on any single metadata
+      // chunk, so it's only attempted once the frame parse has already come
+      // back null, same short-circuit shape for both the jsonValue/json
+      // branches below.
       if (typeof meta.jsonValue !== 'undefined') {
         const frame = parseOnvifVideoAnalyticsFrameFromValue(meta.jsonValue);
         if (frame !== null) {
@@ -4565,6 +5615,15 @@ export class RTSPOverWebSocket extends HTMLElement {
             this.applyOnvifOverlayMenuState();
           }
           this.renderOnvifOverlay();
+        } else {
+          this.mergeTemperatureReadings(parseOnvifBoxTemperatureReadingsFromValue(meta.jsonValue));
+          this.mergeTemperatureDifferenceEvents(parseOnvifTemperatureDifferenceEventsFromValue(meta.jsonValue));
+          this.mergeMotionDetectionEvents(parseOnvifMotionDetectionEventsFromValue(meta.jsonValue));
+          this.mergeTemperatureAlarmEvents(parseOnvifTemperatureAlarmEventsFromValue(meta.jsonValue));
+          this.mergeFireDetectionEvents(parseOnvifEarlyFireDetectionEventsFromValue(meta.jsonValue));
+          this.mergeDigitalInputEvents(parseOnvifDigitalInputEventsFromValue(meta.jsonValue));
+          this.mergeRelayEvents(parseOnvifRelayEventsFromValue(meta.jsonValue));
+          this.mergeAudioDetectionEvents(parseOnvifAudioDetectionEventsFromValue(meta.jsonValue));
         }
       } else if (typeof meta.json === 'string') {
         const frame = parseOnvifVideoAnalyticsFrame(meta.json);
@@ -4575,9 +5634,267 @@ export class RTSPOverWebSocket extends HTMLElement {
             this.applyOnvifOverlayMenuState();
           }
           this.renderOnvifOverlay();
+        } else {
+          this.mergeTemperatureReadings(parseOnvifBoxTemperatureReadings(meta.json));
+          this.mergeTemperatureDifferenceEvents(parseOnvifTemperatureDifferenceEvents(meta.json));
+          this.mergeMotionDetectionEvents(parseOnvifMotionDetectionEvents(meta.json));
+          this.mergeTemperatureAlarmEvents(parseOnvifTemperatureAlarmEvents(meta.json));
+          this.mergeFireDetectionEvents(parseOnvifEarlyFireDetectionEvents(meta.json));
+          this.mergeDigitalInputEvents(parseOnvifDigitalInputEvents(meta.json));
+          this.mergeRelayEvents(parseOnvifRelayEvents(meta.json));
+          this.mergeAudioDetectionEvents(parseOnvifAudioDetectionEvents(meta.json));
         }
       }
     }
+  }
+
+  /** Merges each parsed reading into `onvifTemperatureReadingsByItemId`,
+   *  keyed by `ItemID` (a device without one at all -- not observed live,
+   *  but the field is optional in the schema -- collapses to the empty
+   *  string key, which is fine: `Map` still lets it update in place on a
+   *  later message the same way a real `ItemID` would). No-ops (does not
+   *  even lazily create the `Map`) when `readings` is empty, so a metadata
+   *  chunk that matched neither the Frame nor the Radiometry shape at all
+   *  doesn't trigger a pointless `renderOnvifOverlay()` call. See
+   *  `onvifTemperatureReadingsByItemId`'s own field comment for why this
+   *  accumulates across calls instead of replacing the map wholesale. */
+  private mergeTemperatureReadings(readings: OnvifBoxTemperatureReading[]): void {
+    if (readings.length === 0) return;
+    if (this.onvifTemperatureReadingsByItemId === undefined || this.onvifTemperatureReadingsByItemId === null) {
+      this.onvifTemperatureReadingsByItemId = new Map();
+    }
+    for (const reading of readings) {
+      this.onvifTemperatureReadingsByItemId.set(reading.itemId ?? '', reading);
+    }
+    this.renderOnvifOverlay();
+  }
+
+  /** How long a Temperature Difference badge stays up after its most recent
+   *  triggering event, in milliseconds -- requested directly by the user
+   *  ("몇초 후에 사라지게 합니다", a few seconds), not tied to any value the
+   *  device itself reports (the one-shot event carries no duration of its
+   *  own). Picked as a reasonable default; adjust here if the user asks for
+   *  a different duration. */
+  private static readonly TEMPERATURE_DIFFERENCE_EXPIRY_MS = 5000;
+
+  /** Applies each parsed Temperature Difference event to
+   *  `onvifActiveTemperatureDifferenceStates`, keyed by `RuleName`.
+   *  **Revised, requested directly by the user**: a real device's own
+   *  `TemperatureDifference` event is a one-shot notification -- `State` is
+   *  always `true` on every occurrence, it never sends a matching `false` to
+   *  say the condition ended, which is what this method's original
+   *  `state === false` -> remove design assumed. Every `state === true`
+   *  event now instead (re)schedules a `TEMPERATURE_DIFFERENCE_EXPIRY_MS`
+   *  auto-removal timer for that `RuleName` (via
+   *  `onvifTemperatureDifferenceExpiryTimers`), restarting the countdown on
+   *  each re-trigger rather than letting an earlier timer remove it out from
+   *  under a rule that just fired again -- so a repeatedly-triggering rule
+   *  stays continuously visible, and only disappears a few seconds after its
+   *  *last* occurrence. `state === false` is still handled (removes
+   *  immediately, canceling any pending timer) in case a future/different
+   *  firmware ever does send one -- dead code against every device behavior
+   *  confirmed so far, kept as a harmless fallback rather than assumed
+   *  impossible. A `RuleName` with no `temperatureDifferenceRuleCatalog`
+   *  entry (e.g. the catalog fetch hasn't resolved yet or failed) is skipped
+   *  entirely rather than shown with a missing/garbage threshold. No-ops
+   *  when `events` is empty, same reasoning as `mergeTemperatureReadings()`'s
+   *  own early return. */
+  private mergeTemperatureDifferenceEvents(events: OnvifTemperatureDifferenceEvent[]): void {
+    if (events.length === 0) return;
+    if (this.onvifActiveTemperatureDifferenceStates === undefined || this.onvifActiveTemperatureDifferenceStates === null) {
+      this.onvifActiveTemperatureDifferenceStates = new Map();
+    }
+    if (this.onvifTemperatureDifferenceExpiryTimers === undefined || this.onvifTemperatureDifferenceExpiryTimers === null) {
+      this.onvifTemperatureDifferenceExpiryTimers = new Map();
+    }
+    for (const event of events) {
+      const existingTimer = this.onvifTemperatureDifferenceExpiryTimers.get(event.ruleName);
+      if (existingTimer !== undefined) {
+        clearTimeout(existingTimer);
+        this.onvifTemperatureDifferenceExpiryTimers.delete(event.ruleName);
+      }
+      if (!event.state) {
+        this.onvifActiveTemperatureDifferenceStates.delete(event.ruleName);
+        continue;
+      }
+      const rule = this.temperatureDifferenceRuleCatalog?.get(event.ruleName);
+      if (rule === undefined) continue;
+      this.onvifActiveTemperatureDifferenceStates.set(event.ruleName, { ruleName: event.ruleName, thresholdTemperature: rule.thresholdTemperature });
+      const ruleName = event.ruleName;
+      const timer = setTimeout(() => {
+        this.onvifTemperatureDifferenceExpiryTimers?.delete(ruleName);
+        if (this.onvifActiveTemperatureDifferenceStates?.delete(ruleName) === true) {
+          this.renderOnvifOverlay();
+        }
+      }, RTSPOverWebSocket.TEMPERATURE_DIFFERENCE_EXPIRY_MS);
+      this.onvifTemperatureDifferenceExpiryTimers.set(ruleName, timer);
+    }
+    this.renderOnvifOverlay();
+  }
+
+  /** Cancels every pending Temperature Difference auto-expiry timer and
+   *  clears the active-state map -- called from `stop()`/`disconnectedCallback`
+   *  so a timer scheduled by a now-torn-down session can't fire later and
+   *  call `renderOnvifOverlay()` (or mutate state) against a session the
+   *  caller has already moved on from. */
+  private clearTemperatureDifferenceExpiryTimers(): void {
+    if (this.onvifTemperatureDifferenceExpiryTimers !== undefined && this.onvifTemperatureDifferenceExpiryTimers !== null) {
+      for (const timer of this.onvifTemperatureDifferenceExpiryTimers.values()) {
+        clearTimeout(timer);
+      }
+      this.onvifTemperatureDifferenceExpiryTimers.clear();
+    }
+    this.onvifActiveTemperatureDifferenceStates?.clear();
+  }
+
+  /** Applies each parsed Motion Detection event to
+   *  `onvifActiveMotionDetectionWindows`, keyed by `windowIndex` -- same
+   *  add-when-active/remove-when-inactive shape as
+   *  `mergeTemperatureDifferenceEvents()` above, per explicit user answer
+   *  (an inactive window's contribution to the bottom label row/blinking
+   *  border should disappear immediately, not linger). No-ops when `events`
+   *  is empty, same reasoning as the other `merge*()` methods' own early
+   *  return.
+   *
+   *  Real bug fix, reported directly by the user against a real capture:
+   *  `event.windowIndex` can be `undefined` (see `OnvifMotionDetectionEvent`'s
+   *  own doc comment -- a real device's inactive-condition event omits
+   *  `tt:Key` entirely, unlike every active-condition event). An inactive
+   *  event with no `windowIndex` clears *every* currently-active window
+   *  instead of being dropped -- there's no way to know which single window
+   *  it refers to, and silently dropping it (the original behavior) left
+   *  the label/border stuck active forever once a device sent this shape.
+   *  An active event with no `windowIndex` is still dropped (unobserved on
+   *  any real device so far, and there's nothing sensible to do with it --
+   *  unlike clearing, "activate every window" isn't a reasonable guess). */
+  private mergeMotionDetectionEvents(events: OnvifMotionDetectionEvent[]): void {
+    if (events.length === 0) return;
+    if (this.onvifActiveMotionDetectionWindows === undefined || this.onvifActiveMotionDetectionWindows === null) {
+      this.onvifActiveMotionDetectionWindows = new Map();
+    }
+    for (const event of events) {
+      if (event.windowIndex === undefined) {
+        if (!event.active) {
+          this.onvifActiveMotionDetectionWindows.clear();
+        }
+        continue;
+      }
+      if (event.active) {
+        this.onvifActiveMotionDetectionWindows.set(event.windowIndex, true);
+      } else {
+        this.onvifActiveMotionDetectionWindows.delete(event.windowIndex);
+      }
+    }
+    this.renderOnvifOverlay();
+  }
+
+  /** Applies each parsed `EarlyFireDetection` (topic name) / "Fire Detection"
+   *  (row/UI name) event to `onvifActiveFireDetectionRuleNames`, keyed by
+   *  `RuleName` (REQ-PLY-141, requested directly by the user) -- add on
+   *  `active: true`, remove on `active: false`, the exact same shape
+   *  `mergeMotionDetectionEvents()` uses for `windowIndex`. Unlike that
+   *  method, there is no observed `RuleName`-less shape to defend against
+   *  (both real captures given as proof carried a `RuleName`), so no
+   *  analogous "clear everything" fallback is needed here -- `parseOnvifEarlyFireDetectionEventsFromValue()`
+   *  already drops any event missing `RuleName`/`State` entirely (see its
+   *  own doc comment). No-ops when `events` is empty, same reasoning as
+   *  every other `merge*()` method's own early return. */
+  private mergeFireDetectionEvents(events: OnvifEarlyFireDetectionEvent[]): void {
+    if (events.length === 0) return;
+    if (this.onvifActiveFireDetectionRuleNames === undefined || this.onvifActiveFireDetectionRuleNames === null) {
+      this.onvifActiveFireDetectionRuleNames = new Map();
+    }
+    for (const event of events) {
+      if (event.active) {
+        this.onvifActiveFireDetectionRuleNames.set(event.ruleName, true);
+      } else {
+        this.onvifActiveFireDetectionRuleNames.delete(event.ruleName);
+      }
+    }
+    this.renderOnvifOverlay();
+  }
+
+  /** Applies each parsed Digital Input event to `onvifActiveDigitalInputIds`,
+   *  keyed by `AlarmInID` (REQ-PLY-142, requested directly by the user) --
+   *  same add-on-active/remove-on-inactive shape as
+   *  `mergeFireDetectionEvents()`. No-ops when `events` is empty, same
+   *  reasoning as every other `merge*()` method's own early return. */
+  private mergeDigitalInputEvents(events: OnvifDigitalInputEvent[]): void {
+    if (events.length === 0) return;
+    if (this.onvifActiveDigitalInputIds === undefined || this.onvifActiveDigitalInputIds === null) {
+      this.onvifActiveDigitalInputIds = new Map();
+    }
+    for (const event of events) {
+      if (event.active) {
+        this.onvifActiveDigitalInputIds.set(event.alarmInId, true);
+      } else {
+        this.onvifActiveDigitalInputIds.delete(event.alarmInId);
+      }
+    }
+    this.renderOnvifOverlay();
+  }
+
+  /** Applies each parsed Relay event to `onvifActiveRelayTokens`, keyed by
+   *  `RelayToken` (REQ-PLY-142, requested directly by the user) -- same
+   *  shape as `mergeDigitalInputEvents()` above; `event.active` is already
+   *  the parsed `LogicalState === 'active'` boolean, this method itself
+   *  doesn't need to know about that event's own non-standard `"active"`/
+   *  `"inactive"` wire convention. */
+  private mergeRelayEvents(events: OnvifRelayEvent[]): void {
+    if (events.length === 0) return;
+    if (this.onvifActiveRelayTokens === undefined || this.onvifActiveRelayTokens === null) {
+      this.onvifActiveRelayTokens = new Map();
+    }
+    for (const event of events) {
+      if (event.active) {
+        this.onvifActiveRelayTokens.set(event.relayToken, true);
+      } else {
+        this.onvifActiveRelayTokens.delete(event.relayToken);
+      }
+    }
+    this.renderOnvifOverlay();
+  }
+
+  /** Applies each parsed Audio Detection event to
+   *  `onvifActiveAudioDetectionTokens`, keyed by `AudioSourceToken` (falling
+   *  back to the empty string when absent) (REQ-PLY-142, requested directly
+   *  by the user) -- same shape as `mergeDigitalInputEvents()`/
+   *  `mergeRelayEvents()` above. */
+  private mergeAudioDetectionEvents(events: OnvifAudioDetectionEvent[]): void {
+    if (events.length === 0) return;
+    if (this.onvifActiveAudioDetectionTokens === undefined || this.onvifActiveAudioDetectionTokens === null) {
+      this.onvifActiveAudioDetectionTokens = new Map();
+    }
+    for (const event of events) {
+      const key = event.audioSourceToken ?? '';
+      if (event.active) {
+        this.onvifActiveAudioDetectionTokens.set(key, true);
+      } else {
+        this.onvifActiveAudioDetectionTokens.delete(key);
+      }
+    }
+    this.renderOnvifOverlay();
+  }
+
+  /** Applies each parsed `TemperatureAlarm` event to
+   *  `onvifTemperatureAlarmStatesByAreaName`, keyed by `areaName` (REQ-PLY-134,
+   *  requested directly by the user) -- **always replaces, never deletes**,
+   *  unlike `mergeMotionDetectionEvents()`/`mergeTemperatureDifferenceEvents()`'s
+   *  own remove-on-inactive (or auto-expiry) shapes: every known area needs
+   *  to keep showing its last known color (red when alarming, green when
+   *  confirmed not) in `OnvifOverlay`, not disappear once it stops alarming
+   *  -- see `OnvifTemperatureAlarmState`'s own doc comment. No-ops when
+   *  `events` is empty, same reasoning as the other `merge*()` methods' own
+   *  early return. */
+  private mergeTemperatureAlarmEvents(events: OnvifTemperatureAlarmEvent[]): void {
+    if (events.length === 0) return;
+    if (this.onvifTemperatureAlarmStatesByAreaName === undefined || this.onvifTemperatureAlarmStatesByAreaName === null) {
+      this.onvifTemperatureAlarmStatesByAreaName = new Map();
+    }
+    for (const event of events) {
+      this.onvifTemperatureAlarmStatesByAreaName.set(event.areaName, event.alarmActive);
+    }
+    this.renderOnvifOverlay();
   }
 
   /** Draws `this.onvifLastFrame` (if any) at the current
@@ -4599,10 +5916,67 @@ export class RTSPOverWebSocket extends HTMLElement {
    *  (turning the overlay on), so whichever of "a frame arrives" / "sizing
    *  becomes known" / "the user actually looks at it" happens last is what
    *  triggers the draw, instead of requiring metadata specifically to be
-   *  the *last* of the three. */
+   *  the *last* of the three.
+   *
+   *  Also draws every entry of `this.onvifTemperatureReadingsByItemId`/
+   *  `this.onvifActiveTemperatureDifferenceStates`/
+   *  `this.onvifActiveMotionDetectionWindows` (if any) the same way --
+   *  extended, not re-guarded, for the Temperature and Motion Detection
+   *  groups: the early-return below now requires every one of these caches
+   *  to be empty, not just `onvifLastFrame`, since a device can send
+   *  Radiometry/Motion Detection events without ever sending a
+   *  `tt:VideoAnalytics` frame (this element has no way to know in advance
+   *  which shapes a given device actually emits).
+   *  `hasDifferenceStates`/`hasMotionDetectionWindows` below check the
+   *  *Map's existence*, not its size -- unlike `onvifTemperatureReadingsByItemId`
+   *  (entries never removed), `onvifActiveTemperatureDifferenceStates`/
+   *  `onvifActiveMotionDetectionWindows` entries genuinely get removed (a
+   *  rule/window turning inactive), and the removal that empties the Map is
+   *  exactly the render call that needs to reach `OnvifOverlay` so it
+   *  actually clears the now-stale badge/border -- gating on size instead would
+   *  skip that one render and leave the badge visible forever. */
   private renderOnvifOverlay(): void {
     if (this.onvifOverlay === undefined || this.onvifOverlay === null) return;
-    if (this.onvifLastFrame === undefined || this.onvifLastFrame === null) return;
+    const hasFrame = this.onvifLastFrame !== undefined && this.onvifLastFrame !== null;
+    const hasTemperatureReadings = this.onvifTemperatureReadingsByItemId !== undefined && this.onvifTemperatureReadingsByItemId !== null && this.onvifTemperatureReadingsByItemId.size > 0;
+    const hasDifferenceStates = this.onvifActiveTemperatureDifferenceStates !== undefined && this.onvifActiveTemperatureDifferenceStates !== null;
+    const hasEarlyFireDetectionRules = this.earlyFireDetectionRuleCatalog !== undefined && this.earlyFireDetectionRuleCatalog !== null && this.earlyFireDetectionRuleCatalog.size > 0;
+    // Same "Map existence, not size" gate as `hasDifferenceStates` above --
+    // `onvifActiveMotionDetectionWindows` entries genuinely get removed (a
+    // window turning inactive, per explicit user answer), and the removal
+    // that empties the Map is exactly the render call that needs to reach
+    // `OnvifOverlay` so it actually clears the now-stale border/labels.
+    const hasMotionDetectionWindows = this.onvifActiveMotionDetectionWindows !== undefined && this.onvifActiveMotionDetectionWindows !== null;
+    const hasMotionDetectionRois = this.motionDetectionRoiCatalog !== undefined && this.motionDetectionRoiCatalog !== null && this.motionDetectionRoiCatalog.size > 0;
+    const hasTemperatureRois = this.temperatureRoiCatalog !== undefined && this.temperatureRoiCatalog !== null && this.temperatureRoiCatalog.size > 0;
+    // Same "Map existence, not size" gate as `hasMotionDetectionWindows`
+    // above -- `onvifActiveFireDetectionRuleNames` entries genuinely get
+    // removed (a rule turning inactive), and the removal that empties the
+    // Map is exactly the render call that needs to reach `OnvifOverlay` so
+    // it actually clears the now-stale label.
+    const hasFireDetectionRuleNames = this.onvifActiveFireDetectionRuleNames !== undefined && this.onvifActiveFireDetectionRuleNames !== null;
+    // Same "Map existence, not size" gate, for REQ-PLY-142's three new event
+    // types -- each Map's entries genuinely get removed (an input/relay/
+    // audio source turning inactive), and the removal that empties it is
+    // exactly the render call that needs to reach `OnvifOverlay` so it
+    // actually clears the now-stale label.
+    const hasDigitalInputIds = this.onvifActiveDigitalInputIds !== undefined && this.onvifActiveDigitalInputIds !== null;
+    const hasRelayTokens = this.onvifActiveRelayTokens !== undefined && this.onvifActiveRelayTokens !== null;
+    const hasAudioDetectionTokens = this.onvifActiveAudioDetectionTokens !== undefined && this.onvifActiveAudioDetectionTokens !== null;
+    if (
+      !hasFrame &&
+      !hasTemperatureReadings &&
+      !hasDifferenceStates &&
+      !hasEarlyFireDetectionRules &&
+      !hasMotionDetectionWindows &&
+      !hasMotionDetectionRois &&
+      !hasTemperatureRois &&
+      !hasFireDetectionRuleNames &&
+      !hasDigitalInputIds &&
+      !hasRelayTokens &&
+      !hasAudioDetectionTokens
+    )
+      return;
     // Prefer the `ResizeObserver`-maintained cache (see its setup comment in
     // `updateRendering()`) over reading `clientWidth`/`clientHeight` here
     // directly -- this method runs once per metadata frame, so a direct read
@@ -4614,9 +5988,50 @@ export class RTSPOverWebSocket extends HTMLElement {
       height: this.rtspOverWebSocketWrapperElement?.clientHeight ?? 0
     };
     this.onvifOverlay.render({
-      frame: this.onvifLastFrame,
+      frame: this.onvifLastFrame ?? null,
+      temperatureReadings: this.onvifTemperatureReadingsByItemId ? Array.from(this.onvifTemperatureReadingsByItemId.values()) : [],
+      differenceStates: this.onvifActiveTemperatureDifferenceStates ? Array.from(this.onvifActiveTemperatureDifferenceStates.values()) : [],
+      earlyFireDetectionRules: this.buildEarlyFireDetectionOverlayRules(),
+      motionDetectionWindows: this.onvifActiveMotionDetectionWindows ? Array.from(this.onvifActiveMotionDetectionWindows.keys()) : [],
+      motionDetectionRois: this.motionDetectionRoiCatalog
+        ? Array.from(this.motionDetectionRoiCatalog.values()).map((roi): OnvifMotionDetectionRoi => ({ roiIndex: roi.roiIndex, coordinates: roi.coordinates }))
+        : [],
+      motionDetectionRoiType: this._motionDetectionRoiType,
+      temperatureRois: this.temperatureRoiCatalog
+        ? Array.from(this.temperatureRoiCatalog.values()).map((roi): OnvifTemperatureRoi => ({ areaName: roi.areaName, coordinates: roi.coordinates }))
+        : [],
+      temperatureAlarmStates: this.onvifTemperatureAlarmStatesByAreaName
+        ? Array.from(this.onvifTemperatureAlarmStatesByAreaName.entries()).map(([areaName, alarmActive]): OnvifTemperatureAlarmState => ({ areaName, alarmActive }))
+        : [],
+      fireDetectionRuleNames: this.onvifActiveFireDetectionRuleNames ? Array.from(this.onvifActiveFireDetectionRuleNames.keys()) : [],
+      digitalInputIds: this.onvifActiveDigitalInputIds ? Array.from(this.onvifActiveDigitalInputIds.keys()) : [],
+      relayTokens: this.onvifActiveRelayTokens ? Array.from(this.onvifActiveRelayTokens.keys()) : [],
+      audioDetectionTokens: this.onvifActiveAudioDetectionTokens ? Array.from(this.onvifActiveAudioDetectionTokens.keys()) : [],
       videoIntrinsicSize: this.onvifVideoIntrinsicSize ?? { width: 0, height: 0 },
       containerSize
+    });
+  }
+
+  /** Joins the static rule catalog (`ruleName`/`coordinates`, from the
+   *  `earlyFireDetectionRules` property setter) with the live reading
+   *  (`avg`/`min`/`maxTemperature`, from `earlyFireDetectionReadings`) by
+   *  `RuleIndex` -- see `EarlyFireDetectionOverlayRule`'s own doc comment on
+   *  why a rule with no reading yet still renders (using just its name). */
+  private buildEarlyFireDetectionOverlayRules(): EarlyFireDetectionOverlayRule[] {
+    if (this.earlyFireDetectionRuleCatalog === undefined || this.earlyFireDetectionRuleCatalog === null) {
+      return [];
+    }
+    return Array.from(this.earlyFireDetectionRuleCatalog.values()).map((rule) => {
+      const reading = this.earlyFireDetectionReadingsByIndex?.get(rule.ruleIndex);
+      return {
+        ruleIndex: rule.ruleIndex,
+        ruleName: rule.ruleName,
+        coordinates: rule.coordinates,
+        avgTemperature: reading?.avgTemperature,
+        minTemperature: reading?.minTemperature,
+        maxTemperature: reading?.maxTemperature,
+        temperatureUnit: reading?.temperatureUnit
+      };
     });
   }
 
@@ -5989,6 +7404,142 @@ export class RTSPOverWebSocket extends HTMLElement {
     // toggle is flipped) even though nothing is playing anymore. Requested
     // directly by the user.
     this.onvifOverlay?.setVisible(false);
+    // Same reasoning for the Temperature group's Min/Max dots --
+    // `this.onvifTemperatureReadingsByItemId` isn't cleared either.
+    this.onvifOverlay?.setTemperatureVisible(false);
+    // Same reasoning for the Temperature Difference banner -- plus canceling
+    // any pending auto-expiry timers (see `mergeTemperatureDifferenceEvents()`'s
+    // own doc comment), so a timer scheduled by this now-stopped session
+    // can't fire later against it.
+    this.onvifOverlay?.setDifferenceVisible(false);
+    this.clearTemperatureDifferenceExpiryTimers();
+    // Same reasoning for the Motion Detection border/labels --
+    // `this.onvifActiveMotionDetectionWindows` isn't cleared either.
+    this.onvifOverlay?.setMotionDetectionVisible(false);
+    // Same reasoning for the Temperature ROI boxes (REQ-PLY-134/135) --
+    // `this.temperatureRoiCatalog`/`this.onvifTemperatureAlarmStatesByAreaName`
+    // aren't cleared either.
+    this.onvifOverlay?.setTemperatureRoiVisible(false);
+    // Same reasoning for the Fire Detection labels (REQ-PLY-141) --
+    // `this.onvifActiveFireDetectionRuleNames` isn't cleared either.
+    this.onvifOverlay?.setFireDetectionVisible(false);
+    // Same reasoning for Digital Input/Relay/Audio Detection labels
+    // (REQ-PLY-142) -- `this.onvifActiveDigitalInputIds`/
+    // `this.onvifActiveRelayTokens`/`this.onvifActiveAudioDetectionTokens`
+    // aren't cleared either.
+    this.onvifOverlay?.setDigitalInputVisible(false);
+    this.onvifOverlay?.setRelayVisible(false);
+    this.onvifOverlay?.setAudioDetectionVisible(false);
+    // REQ-PLY-145: unlike every `setXVisible(false)` call above (each still
+    // drives its own dedicated container's `hidden`, hiding stale content
+    // with no further render needed), Motion Detection/Fire Detection/
+    // Digital Input/Relay/Audio Detection now all share ONE bottom label row
+    // computed fresh from these five flags on every `render()` call -- with
+    // no container of its own to force-hide, the five `setXVisible(false)`
+    // calls just above are inert until the shared row is actually
+    // recomputed. Without this, a previously-shown label (e.g. "Motion
+    // Detection 1") would keep rendering after `stop()`, unlike every other
+    // overlay surface, which was the exact scenario `MEMORY.md`'s "ONVIF
+    // Event"/"Coordinate"/"Difference" switch-reset entries (REQ-PLY-129)
+    // already fixed once for the pre-merge, per-type containers.
+    this.renderOnvifOverlay();
+    // Real bug, reported directly by the user: the two calls above hide the
+    // overlays but never touched `temperatureCoordinateSwitch`/
+    // `temperatureDifferenceSwitch` themselves -- same class of bug
+    // REQ-PLY-125 already found and fixed for the "Onvif Event" group's own
+    // "Smoke"/"Early Fire Detection" switches (see that entry's own
+    // comment), just not yet applied here when this feature first shipped.
+    // Without this, a switch left "On" before a `stop()` (any reconnect,
+    // channel change, or even a full page reload against a still-connected
+    // session) kept showing "On" after the video stopped even though the
+    // overlay was now force-hidden -- and since the capability flag itself
+    // typically stays `true` across a same-channel reconnect (so the
+    // `temperatureDetection`/`temperatureDifference` setters' own
+    // capability-*loss* cleanup, see those setters' comments, never fires
+    // either), nothing else would ever reset the switch back to a state
+    // that matches reality: the switch kept reading "On" indefinitely while
+    // the banner/dots stayed hidden, with no `onChange` firing to fix it
+    // since the user never actually re-clicked a switch that visually
+    // already said "On". `setValue()` doesn't fire `onChange` (see
+    // `Switch.ts`'s own doc comment), so this doesn't loop back into
+    // `setVisible`/`setTemperatureVisible`/`setDifferenceVisible` a second,
+    // redundant time -- all three were already just called above. Also
+    // applies to the "ONVIF Event" toggle itself (`onvifOverlaySwitch`),
+    // same bug, not just the two Temperature group switches -- REQ-PLY-125's
+    // own comment explicitly called this out as a *known, unfixed* contrast
+    // at the time ("unlike REQ-PLY-115/119's own stop() handling... which
+    // hides the overlay but leaves those switches showing whatever they
+    // last were"); fixed here for all three switches together now that a
+    // real report confirmed the practical impact.
+    this.onvifOverlaySwitch?.setValue(false);
+    this.temperatureCoordinateSwitch?.setValue(false);
+    this.temperatureDifferenceSwitch?.setValue(false);
+    // Same reasoning as the three switches above -- REQ-PLY-131, not gated
+    // by `earlyFireDetection`, so this needs its own explicit reset here
+    // rather than piggybacking on `stopEarlyFireDetection()` below.
+    this.motionDetectionSwitch?.setValue(false);
+    // Same reasoning -- REQ-PLY-134/135, not gated by `earlyFireDetection`
+    // either.
+    this.temperatureRoiSwitch?.setValue(false);
+    // Same reasoning -- REQ-PLY-141, not gated by `earlyFireDetection` either
+    // (and deliberately not capability-gated at all, unlike Motion
+    // Detection's own `_motionDetection` flag -- see
+    // `applyOnvifEventMenuStructure()`'s own comment).
+    this.fireDetectionSwitch?.setValue(false);
+    // Same reasoning -- REQ-PLY-142, not gated by `earlyFireDetection`
+    // either, same not-capability-gated shape as "Fire Detection" above.
+    this.digitalInputSwitch?.setValue(false);
+    this.relaySwitch?.setValue(false);
+    this.audioDetectionSwitch?.setValue(false);
+    this.stopEarlyFireDetection();
+  }
+
+  /** REQ-PLY-125, requested directly by the user, then extended into its own
+   *  public method (rather than inlined in `stop()` only) after a real
+   *  follow-up report: `/stw-cgi/eventsources.cgi?msubmenu=earlyfiredetection&
+   *  action=check` kept firing after playback stopped, because `stop()` alone
+   *  only covers the RTSP-stream lifecycle, not the SUNAPI *connection*
+   *  lifecycle the check-poll actually belongs to -- turning SUNAPI off (or
+   *  reconnecting to a different device) via the consuming page's own
+   *  `#use_sunapi_client_checkbox` never called `stop()` at all, so the poll
+   *  (running on the consuming page's own `SunapiManager` instance, see
+   *  `MEMORY.md`'s architectural note on why) survived past both events. This
+   *  method is now the one place that fully tears the feature down; the
+   *  consuming page's `on_change_use_sunapi_client()` calls it directly (not
+   *  through `stop()`, which would also unintentionally kill actual video
+   *  playback that has nothing to do with the SUNAPI toggle), and `stop()`
+   *  itself just delegates here.
+   *
+   *  Unlike the three overlays above (whose context-menu switch is left
+   *  showing On, only the overlay itself hides), the "Onvif Event" group's
+   *  "Smoke"/"Early Fire Detection" rows MUST also reset their own switch
+   *  back to Off -- `setValue()` only updates the switch's visual state, it
+   *  does not fire `onChange` (see `Switch.ts`'s own doc comment), so this
+   *  does what that `onChange` would have: hides the Early Fire Detection
+   *  overlay (its own `earlyFireDetectionVisible` flag isn't touched by
+   *  `setVisible(false)` above -- it's a fourth, independent container),
+   *  drops the cached rule/reading data so a later re-show starts from a
+   *  clean fetch, and dispatches 'earlyfiredetectionshow' so the consuming
+   *  page's poll actually stops. Smoke reuses `container`/`visible` (already
+   *  hidden by `stop()`'s own `setVisible(false)` call above when called from
+   *  there; harmless to call again from `on_change_use_sunapi_client()`,
+   *  which doesn't otherwise touch `visible` at all), so it only needs its
+   *  switch reset here. Idempotent -- safe to call even when nothing was ever
+   *  shown (every step here is itself a no-op against already-off state). */
+  stopEarlyFireDetection(): void {
+    this.smokeSwitch?.setValue(false);
+    this.fireSwitch?.setValue(false);
+    this.earlyFireDetectionSwitch?.setValue(false);
+    // REQ-PLY-128: Smoke/Fire no longer share the flat "ONVIF Event" toggle's
+    // own `visible` flag (see `smokeVisible`/`fireVisible`'s own field
+    // comment in `OnvifOverlay.ts`), so `stop()`'s own `setVisible(false)`
+    // call above no longer hides them -- both need resetting here explicitly.
+    this.onvifOverlay?.setSmokeVisible(false);
+    this.onvifOverlay?.setFireVisible(false);
+    this.onvifOverlay?.setEarlyFireDetectionVisible(false);
+    this.earlyFireDetectionRuleCatalog = null;
+    this.earlyFireDetectionReadingsByIndex = null;
+    this.dispatch('earlyfiredetectionshow', { channel: this.channel, visible: false });
   }
 
   pause(): void {
