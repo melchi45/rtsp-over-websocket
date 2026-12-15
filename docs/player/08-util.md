@@ -459,8 +459,9 @@ flowchart LR
   a toggleable "fisheye view" (flat/undewarped) vs. dewarped perspective mode.
   - `init()` sizes a `THREE.PerspectiveCamera` (75° FOV) based on the video's aspect ratio (falling back to
     the window's aspect ratio if width equals height — an edge case for a perfectly square source), builds a
-    `THREE.Geometry` by calling `FisheyeMeshGenerator.generateVertices(RESOL)` (`RESOL = 2992.0`, a fixed
-    working resolution for the mesh regardless of actual video resolution) and copying its
+    `THREE.Geometry` by calling `FisheyeMeshGenerator.generateVertices(RESOL, lens)` (`RESOL = 2992.0`, a fixed
+    working resolution for the mesh regardless of actual video resolution; `lens` is the instance's `lens`
+    setting — `{ fov?, projection? }`, default equidistant 170° — which must therefore be set before `init()`) and copying its
     `position`/`textureCoords` flat `Float32Array`s into `THREE.Vector3` vertices / `Face3` triangles / UV
     coordinates scaled by `200` (an arbitrary world-space scale factor), converts that to a `BufferGeometry`,
     and wraps a `VideoTexture` (for `<video>` sources) or `CanvasTexture` (for `<canvas>` sources, used e.g. for
@@ -615,16 +616,21 @@ traceable against that original source.
   `GetMaxRadius()`, `GetRadius(fov)`, `GetWidth()`.
 - **Method Analysis** — Encapsulates the fisheye lens's optical calibration: a circular image of a given pixel
   `circleRadius` maps linearly to a given angular field-of-view `circleFOV` (clamped to at most
-  `circleMaxFOV`), i.e. the fisheye lens is modeled as an **equidistant (linear radius-to-angle) projection**
+  `circleMaxFOV`). By default the lens is modeled as an **equidistant (linear radius-to-angle) projection**
   — `m_RadiusToFOV = maxFOV / maxRadius` and its inverse `m_FOVToRadius = maxRadius / maxFOV` are precomputed
-  once in the constructor. `GetFOV(radius)` converts a pixel radius to a FOV angle (linear scale), returning
+  once in the constructor. An optional 6th constructor argument `projection` (`'equidistant'` |
+  `'stereographic'` | `'equisolid'` | `'orthographic'`) selects a different lens law: r/maxRadius =
+  g(θ)/g(maxFOV/2) with g = `tan(θ/2)` / `sin(θ/2)` / `sin θ`. The equidistant branch deliberately keeps the
+  original linear expression so the default mesh is bit-identical to legacy. Invalid lenses (FOV outside
+  (0°, 360°), orthographic above 180°, unknown projection) throw `RangeError`. `GetFOV(radius)` converts a pixel radius to a FOV angle (linear scale), returning
   `-1.0` as a sentinel if `radius` exceeds `m_MaxRadius` (outside the lens's usable circle). `GetRadius(fov)` is
   the inverse conversion, similarly sentineled. `GetWidth()`/`GetHeight()` both just return `2 · maxRadius`
   (the fisheye image circle's bounding square is treated as width == height, consistent with a circular
   fisheye source).
 - **Call Stack** — Constructed once by `FisheyeMeshGenerator.generateVertices()` (below) as
-  `new FisheyeConfig(resol/2, resol/2, 170.0, 170.0, resol/2)` — i.e. the circle is centered in a square
-  `resol × resol` frame with a 170° max FOV and radius `resol/2`; consumed internally by `GridMesh`.
+  `new FisheyeConfig(resol/2, resol/2, fov, fov, resol/2, projection)` (`fov`/`projection` from its `lens`
+  argument, default 170 / `'equidistant'`) — i.e. the circle is centered in a square `resol × resol` frame with
+  radius `resol/2`; consumed internally by `GridMesh`.
 - **RFC / Standard References** — N/A. Reflects a standard equidistant fisheye lens model (a common but
   informal optics convention, not a citable RFC/spec).
 - **Relations & Data Flow** — Configures `GridMesh` (constructor-injected via `GenerateMesh`); see diagram
@@ -686,9 +692,11 @@ traceable against that original source.
 #### `FisheyeMeshGenerator` (`util/fishEyeMesh.ts`)
 
 - **Structure** — Fields `mNumTriangles = 0`, `position: Float32Array = new Float32Array(0)`,
-  `textureCoords: Float32Array = new Float32Array(0)`. One method: `generateVertices(resol: number): void`.
+  `textureCoords: Float32Array = new Float32Array(0)`. One method: `generateVertices(resol: number, lens?:
+  FisheyeLensOptions): void`.
 - **Method Analysis** — The public entry point tying the above pieces together: builds a `FisheyeConfig`
-  centered in a `resol × resol` frame (170° max FOV, radius `resol/2`), drives a `GridMesh.GenerateMesh(124.0,
+  centered in a `resol × resol` frame (radius `resol/2`, lens FOV/projection from `lens`, default equidistant
+  170°), drives a `GridMesh.GenerateMesh(124.0,
   ...)` (a hardcoded `step = 124.0` pixel grid spacing — coarser spacing means fewer, larger triangles; not
   configurable from this method's own signature), and then **repacks** `GridMesh`'s flat 15-floats-per-triangle
   `m_Triangles` array (x,y,z,u,v per vertex, 3 vertices) into two separate flat `Float32Array`s more convenient

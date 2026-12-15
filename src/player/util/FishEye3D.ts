@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FisheyeMeshGenerator } from './fishEyeMesh';
+import { FisheyeConfig, FisheyeMeshGenerator, type FisheyeLensOptions } from './fishEyeMesh';
 
 /** Constructs a ReferenceError with the same message V8 uses for a genuinely undeclared identifier, for the two confirmed dead-global references below (TypeScript cannot reference a truly-undeclared bare identifier at all, so this reproduces the same error type/message without one). */
 function undefinedGlobalError(name: string): ReferenceError {
@@ -73,6 +73,7 @@ export class Fisheye3D {
   private _background: number | string | null = null;
   private _mesh: unknown;
   private _fisheyeviewMode = false;
+  private _lens: FisheyeLensOptions = {};
 
   constructor(private readonly rendererFactory: () => THREE.WebGLRenderer = () => new THREE.WebGLRenderer()) {
     this.fisheyeview = false;
@@ -95,7 +96,7 @@ export class Fisheye3D {
     this.scene = new THREE.Scene();
 
     const g = new FisheyeMeshGenerator();
-    g.generateVertices(RESOL);
+    g.generateVertices(RESOL, this._lens);
 
     const geometry = new THREE.Geometry();
     geometry.verticesNeedUpdate = true;
@@ -357,6 +358,22 @@ export class Fisheye3D {
   }
   get mount(): unknown {
     return this._mesh;
+  }
+
+  /**
+   * Lens projection and field of view used to build the dewarping mesh (default: equidistant, 170° — the
+   * legacy hardcoded model). The mesh is built in `init()`, so set this before calling `init()`; a value set
+   * afterwards only takes effect on the next `init()`. Invalid values throw a `RangeError` here, not later.
+   */
+  get lens(): FisheyeLensOptions {
+    return { ...this._lens };
+  }
+  set lens(v: FisheyeLensOptions) {
+    const next = { ...(v ?? {}) };
+    const fov = next.fov ?? 170.0;
+    // Validates projection/FOV eagerly (throws RangeError) rather than failing inside init().
+    new FisheyeConfig(0, 0, fov, fov, 1, next.projection);
+    this._lens = next;
   }
 
   get fisheyeview(): boolean {

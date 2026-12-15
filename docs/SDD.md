@@ -3362,6 +3362,7 @@ Drives a THREE.js scene that dewarps a fisheye camera video/canvas feed onto a h
 | `mesh` | getter/setter `unknown` | toggles a debug wireframe overlay of the dewarping mesh |
 | `mount` | getter/setter `FisheyeMountMode ('wall' \| 'celling')` | wall vs. ceiling camera orientation mode |
 | `fisheyeview` | getter/setter `boolean` | raw fisheye vs. dewarped view toggle |
+| `lens` | getter/setter `FisheyeLensOptions` (`{ fov?: number; projection?: FisheyeProjection }`) | lens model for the dewarping mesh; default equidistant 170° (legacy). Read by `init()`, so set it before `init()`; the setter validates eagerly (`RangeError`) |
 
 **Key data**
 - `storedValue: FisheyeStoredView | null` — saved lon/lat/phi/theta/distance, restored when leaving fisheye view.
@@ -3717,11 +3718,13 @@ A single 5-component vertex (2D texture UV plus 3D XYZ position) used throughout
 **Type:** Class
 
 **Purpose**
-Immutable configuration describing a fisheye lens's optical circle (center, radius, field-of-view) and the linear conversions between radius and FOV needed by the dewarping math.
+Immutable configuration describing a fisheye lens's optical circle (center, radius, field-of-view) and lens projection, and the radius↔FOV conversions needed by the dewarping math.
 
 **Responsibilities**
 - Stores center coordinates, circle radius, and both the circle's native max FOV and an externally supplied cap, taking the smaller of the two as the effective `m_MaxFOV`.
-- Precomputes linear FOV↔radius conversion factors.
+- Precomputes linear FOV↔radius conversion factors (used unchanged for the default `equidistant` projection).
+- For `stereographic` / `equisolid` / `orthographic` projections, converts through that projection's g(θ) (`tan(θ/2)` / `sin(θ/2)` / `sin θ`), pinning `maxRadius` to `maxFOV/2`: r/maxRadius = g(θ)/g(maxFOV/2).
+- Validates the lens: FOV must be within (0°, 360°), `orthographic` at most 180°, projection one of `FISHEYE_PROJECTIONS` — otherwise `RangeError`.
 - Exposes `GetFOV(radius)`/`GetRadius(fov)` conversions (returning `-1.0` out of range) and basic accessors for center/radius/width/height.
 
 **Structure**
@@ -3734,11 +3737,12 @@ Immutable configuration describing a fisheye lens's optical circle (center, radi
 
 | Member | Signature | Description |
 |---|---|---|
-| `constructor` | `(centerX, centerY, circleMaxFOV, circleFOV, circleRadius: number)` | derives effective max FOV as `min(circleFOV, circleMaxFOV)` |
+| `constructor` | `(centerX, centerY, circleMaxFOV, circleFOV, circleRadius: number, projection?: FisheyeProjection)` | derives effective max FOV as `min(circleFOV, circleMaxFOV)`; `projection` defaults to `'equidistant'` |
+| `GetProjection` | `(): FisheyeProjection` | the lens projection |
 | `GetCenterX` / `GetCenterY` | `(): number` | optical center |
 | `GetCircleFOV` / `GetCircleRadius` | `(): number` | raw circle FOV/radius as passed in |
 | `GetMaxFOV` / `GetMaxRadius` | `(): number` | effective (capped) FOV, and radius |
-| `GetFOV` | `(radius: number): number` | radius → FOV, or `-1.0` if `radius > maxRadius` |
+| `GetFOV` | `(radius: number): number` | radius → full FOV angle (2θ, degrees) per the projection, or `-1.0` if `radius > maxRadius` |
 | `GetRadius` | `(fov: number): number` | FOV → radius, or `-1.0` if `fov > maxFOV` |
 | `GetWidth` / `GetHeight` | `(): number` | `2 * maxRadius` |
 | `DEFAULT_MAX_FOV` | `static readonly 170.0` | default FOV cap |
@@ -3746,6 +3750,8 @@ Immutable configuration describing a fisheye lens's optical circle (center, radi
 
 **Design notes**
 - All fields are private/readonly, set once in the constructor — a genuinely immutable value object despite the mutable-style Java-SDK naming.
+- The `equidistant` branch of `GetFOV`/`GetRadius` keeps the original linear expression on purpose, so the default mesh is bit-identical to the pre-projection code (asserted by `fishEyeMesh.test.ts`). The projection/FOV option exists because real lenses differ from the legacy hardcoded model: e.g. Hanwha's XNF-A8014R product page lists a 185° stereographic lens, which differs from equidistant 170° by up to ~12.7° of ray angle at mid-radius.
+- Related exports: `FisheyeProjection`, `FISHEYE_PROJECTIONS`, `FisheyeLensOptions`, `DEFAULT_FISHEYE_FOV` (170), `DEFAULT_FISHEYE_PROJECTION` (`'equidistant'`).
 
 ---
 
@@ -3804,19 +3810,19 @@ Generates a triangulated hemispherical mesh (positions + texture UVs) that dewar
 Top-level entry point that builds a ready-to-render fisheye dewarping mesh (as flat `Float32Array` position/UV buffers) for a given texture resolution, used directly by `Fisheye3D` to construct its THREE.js geometry.
 
 **Responsibilities**
-- `generateVertices(resol)` builds a `FisheyeConfig` centered on the texture (default 170° FOV, radius = `resol / 2`) and a `GridMesh`, generates the mesh at a fixed step (`124.0`), then repacks the resulting triangle data into `position`/`textureCoords` `Float32Array`s consumed directly by THREE.js buffer geometry construction.
+- `generateVertices(resol, lens?)` builds a `FisheyeConfig` centered on the texture (radius = `resol / 2`; lens FOV/projection from `lens`, default equidistant 170°) and a `GridMesh`, generates the mesh at a fixed step (`124.0`), then repacks the resulting triangle data into `position`/`textureCoords` `Float32Array`s consumed directly by THREE.js buffer geometry construction.
 
 **Structure**
 - Extends: —
 - Implements: —
 - Subordinates (creates/uses): `FisheyeConfig`, `GridMesh`
-- Used by: `Fisheye3D` (`src/player/util/FishEye3D.ts`, `init()` calls `generateVertices(RESOL)` and reads back `mNumTriangles`/`position`/`textureCoords` to build its THREE.js geometry). Confirmed **not** used by `Fisheye3DMulti`, which builds its own inline cylindrical mesh instead (see `Fisheye3DMulti`'s Design notes).
+- Used by: `Fisheye3D` (`src/player/util/FishEye3D.ts`, `init()` calls `generateVertices(RESOL, this.lens)` and reads back `mNumTriangles`/`position`/`textureCoords` to build its THREE.js geometry). Confirmed **not** used by `Fisheye3DMulti`, which builds its own inline cylindrical mesh instead (see `Fisheye3DMulti`'s Design notes).
 
 **Public interface**
 
 | Member | Signature | Description |
 |---|---|---|
-| `generateVertices` | `(resol: number): void` | builds the mesh for a `resol × resol` texture |
+| `generateVertices` | `(resol: number, lens?: FisheyeLensOptions): void` | builds the mesh for a `resol × resol` texture; `lens` changes only the 3D ray directions (`position`), never `textureCoords` or the triangle count. A FOV above 180° puts the rim past the equator (z < 0) |
 | `mNumTriangles` | `number` | number of generated triangles |
 | `position` | `Float32Array` | flat XYZ positions, 9 floats per triangle (3 per vertex) |
 | `textureCoords` | `Float32Array` | flat UV coordinates, 6 floats per triangle (2 per vertex) |
