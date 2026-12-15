@@ -6439,6 +6439,1449 @@ reproduction is often faster and more conclusive than continuing to read source 
 remove the temporary logging once the real root cause (not just the symptom's own throw site) is
 confirmed.
 
+## Context menu's Audio On/Off switch showed stale state after an *external* unmute — `applyAudioMenuState()` was only ever called from the menu's own click/build/show flow, never on `changemute`/`changevolume`
+
+Reported directly by the user, right after the Mute/Unmute reconnect fix above: the consuming app's
+own Unmute button correctly unmuted the stream (confirmed — that fix already traced `mute()`/
+`unmute()` end to end), but the context menu's own "Audio > On/Off" switch kept showing "Off".
+
+**Root cause**: `applyAudioMenuState()` (`RTSPOverWebSocket.ts`) always reads fresh state —
+`this.ismute`, `this.getAudioVolume()` — so it's not a caching bug in the read path. The bug is in
+*when* it runs: only from this menu's own build (first right-click), `toggleMenu('show')` (every
+right-click after that), and the toggle-mute/`data-volume` click handlers — i.e., only in reaction to
+something happening *through the menu itself*. `mute()`/`unmute()`/`setAudioVolume()` all dispatch
+`changemute`/`changevolume` DOM events (existing, for external consumers), but nothing inside the
+class itself ever listened for its own events — so a caller invoking `.unmute()` directly on the
+element (bypassing the menu entirely) updated the real state and fired the event, but nothing told
+this menu's DOM to re-render from it. The switch only caught up the next time the menu was rebuilt
+(once, ever) or re-shown (next right-click) — in the meantime it just showed whatever it last
+rendered, which read as "stuck on Off" for as long as the user didn't happen to reopen the menu.
+
+**Fixed**: `this.addEventListener('changemute', () => this.applyAudioMenuState())` and the same for
+`'changevolume'`, added once alongside the rest of the Audio group's DOM build. Self-listening (the
+element listening to its own dispatched events, not `window`) needs no `disconnectedCallback()`
+teardown — unlike `boundWindowClickHideMenuHandler` a few lines away in the same method, which *does*
+need explicit removal precisely because it targets `window`, a page-lifetime `EventTarget` that would
+otherwise keep the element (and its whole closure) alive past its own removal from the DOM.
+
+**Volume, double-checked in the same report** ("Volume도 실제 volume attribute와 연동되어 있는지
+확인해 주세요" — please also verify Volume is actually linked to the real value): confirmed already
+correct, no attribute-level disconnect — `RTSPOverWebSocket` has no `volume` *HTML attribute* at all
+(only the `.volume` property / `getAudioVolume()`/`setAudioVolume()` methods), and those go straight
+through to `MediaRouter`'s single `audioVolume` field with no separate copy anywhere — the same field
+that actually drives `AudioPlayerGxx.ControlVolume()`/`audioInit()`'s initial level. The live-sync gap
+above was the only real issue; nothing else needed fixing there.
+
+**How to apply**: a state-refresh function that always reads fresh source-of-truth values is *not*
+the same as a function that's wired to run whenever that source of truth changes — the former proves
+the read path is correct, the latter is what actually keeps a UI in sync with state changed from
+outside its own interaction surface. When a control's own internal actions keep it in sync but an
+external API call doesn't, check whether the refresh function is driven by "things this control
+itself does" only, vs. the class's own change events it already dispatches for other consumers.
+
+## `SunapiManager`'s new `sipstatechange` event doesn't fire on the very first poll after `supportSIP` becomes true — change-detection, not presence-detection
+
+Added for SIP call support (`detectSipSupport()`/`startSipCallPolling()`, `02-network.md`). The
+poll only dispatches `sipstatechange` when `CallState`/`TestCallState` actually *changed* from the
+previous poll's values — and both start at their own class-level default, `'Idle'`. So: a device
+connects, `init()` detects `supportSIP === true` and starts polling, the first `getSIPCallStatus()`
+response comes back `{CallState: 'Idle', TestCallState: 'Idle'}` — identical to the defaults — and
+the change-detection guard (`if (nextCallState === this._callState && nextTestCallState ===
+this._testCallState) return;`) means **no event fires at all** for this transition. A consumer
+that renders its initial "SIP-capable, show the Call icon" UI purely in a `sipstatechange`
+listener will never see that first render happen; only later polls, once a real state change
+occurs (the user actually starts a call), ever dispatch anything.
+
+The `wisenet-camera-discovery` consumer hit this directly: its `initSunapiManager()` chain has to
+read `SunapiManager.supportSIP` **directly**, synchronously, right after `init()`'s promise
+resolves (the getter is already correct by then — `detectSipSupport()` runs before `init()`
+resolves) — the event listener only carries *subsequent* state changes from that point on, not the
+initial capability flip itself.
+
+**How to apply**: a class using "notify only on actual change" semantics for a push event (a
+reasonable choice — it avoids event-listener spam every poll interval) creates an inherent gap for
+any *first* observation whose value happens to equal the tracked default. Any new event source with
+this shape needs either (a) an explicit doc note telling consumers to read the current getter value
+directly for their first render, or (b) a deliberate "fire once, unconditionally, right after the
+first successful poll" carve-out if the class wants to own that instead. This class took the (a)
+route — this is the pointer to it, not a request to add (b) as a follow-up.
+
+## `SunapiManager`'s SIP JSON capability-flag shape is a guess, unverified against real hardware
+
+`detectSipSupport()`'s JSON-response branch (a modern, non-XML `attributes.cgi`) checks
+`record.SIP ?? record.SIPSupport` against `true`/`'True'`/`'true'`. No existing code in this repo
+documented the JSON shape of *any* nested SUNAPI capability flag before this — every other
+capability check in this codebase (`AttributeService.ts`'s ~250 flags, all dead code — see this
+file's earlier "un-bundled" entries) only ever parses the **XML** shape
+(`group(Name)/category(Support)/attribute(Name)`, confirmed against real device XML). The XML path
+here reuses that exact same confirmed-correct group/category/attribute string; the JSON path is a
+best-effort mirror with no real-device confirmation either way.
+
+**How to apply**: if a real SIP-capable device's `attributes.cgi` ever comes back as JSON (not XML)
+and `supportSIP` doesn't flip to `true` as expected, check the actual field name in that response
+first — this candidate list (`SIP`, `SIPSupport`) is a guess, not a confirmed contract, and the fix
+is almost certainly just adding/correcting a candidate key in `detectSipSupport()`, not a deeper
+bug.
+
+## `SunapiManager`'s sipcall status-poll failures were completely silent
+
+Reported 2026-09-11 from the `wisenet-camera-discovery` extension side as "`/stw-cgi/network.cgi?
+msubmenu=sipcall&action=check` 처리가 안되고 있습니다" (the endpoint doesn't seem to be handled).
+`startSipCallPolling()`'s `getSIPCallStatus()` `.catch()` routed failures through
+`this.debugLog.debug('sipcall status poll failed', error)` — the gated debug logger from
+`util/debugLog.ts`, silent by default (a consumer has to explicitly opt into
+`debug: { network: true, level: 'debug' }`, and even then a `'debug'`-level call sits below the
+default `'warning'` threshold, see `08-util.md`). `wisenet-camera-discovery` never sets `.debug` on
+its `SunapiManager` instance at all, so **every** poll failure — an expired/rotated digest nonce, a
+401, the device not actually implementing the endpoint despite reporting `Network/Support/SIP` as
+true, a plain network error — produced zero output anywhere: no console line, no app-level log
+panel entry, nothing. It was indistinguishable from a healthy poll that simply hadn't observed a
+`CallState`/`TestCallState` change yet, since a "no change" tick is *also* silent by design (see
+this file's earlier "notify only on actual change" entry above).
+
+This is inconsistent with this codebase's own established convention: real request failures use
+raw, always-on `console.error(...)`, independent of the `debug` gate — `AttributeService.ts`'s own
+`console.error` calls are explicitly called out as untouched by the 2026-09-04 gating work (see
+`02-network.md`'s History). The sipcall poll's `.catch()` was the one place in `SunapiManager.ts`
+that didn't follow this, presumably because it was written and shipped (2026-09-10) without ever
+having been exercised against a real SIP-capable device yet (see the JSON-shape entry above — this
+whole feature launched unverified). Fixed by changing the `.catch()` to
+`console.error('[SunapiManager] sipcall status poll failed', error)` unconditionally.
+
+**How to apply**: a `.catch()`/`.debug()` call sitting where a *real failure* (not a trace/spam
+concern) needs to reach a consumer must use raw `console.error`, not the gated `DebugLogger` — the
+gate exists for verbose tracing a consumer opts into, not for errors a consumer needs to see by
+default. If a future report about a SUNAPI REST method "just doesn't seem to work" turns up nothing
+in the Network tab or console, check whether that method's failure path was ever wired to a real
+`console.error` at all before assuming the request itself is the problem.
+
+## `detectSipSupport()` never ran at all for a consumer that bypasses `init()`
+
+The `console.error` fix directly above turned out not to be the actual bug the user hit — applying
+it and re-testing against a real device produced *no* console error either, which was the real
+tell: `getSIPCallStatus()` was never being called in the first place, not failing silently.
+
+Root cause: `init()` unconditionally builds its own internal `SunapiClient` and issues the first
+`attributes.cgi` GET itself, then calls the (at the time) **private** `detectSipSupport(attributes)`
+from that GET's own success handler — the *only* call site anywhere in the class. A consumer that
+instead calls `attach(externalClient)` and drives its own `attributes.cgi` request — bypassing
+`init()` entirely, because it must route every SUNAPI request through something other than this
+class's built-in XHR client — has no way to reach `detectSipSupport()` at all. `_supportSIP` stays
+permanently `false`, `startSipCallPolling()` never starts, `action=check` never gets sent, and
+there is no error anywhere because nothing ever attempted the request.
+
+`wisenet-camera-discovery`'s `nativeSunapiClient.ts` is exactly this consumer: cameras with an
+untrusted self-signed TLS certificate route every request through a native-messaging proxy instead
+of a browser `XMLHttpRequest`, so its own `initDevice()` replicates `init()`'s device-normalization
+and first `attributes.cgi` GET by hand (its own doc comment already called out that duplication —
+see that file's `initDevice()`) but had no way to also replicate the private SIP-detection call.
+Live-confirmed on a real device on this exact path: `attributes.cgi`'s XML correctly reports
+`Network/Support/SIP` as `True` (so `detectSipSupport()`'s own logic was never in question), but
+the browser console's SUNAPI request sequence went straight from `attributes.cgi` to
+`getclientip`/`deviceinfo`/`videosource`/etc. — no `sipcall` request ever appeared, and (after the
+console.error fix above was in place) no error either.
+
+Fixed by making `detectSipSupport()` public — it was already safe to call from outside (idempotent,
+pure function of whatever `attributes.cgi` returned) — so `nativeSunapiClient.ts`'s consuming code
+(`wisenet-camera-discovery`'s `device.ts`) can call
+`sunapiManager.detectSipSupport(attributes)` directly with its own already-resolved response,
+right alongside where it already reads `sunapiManager.supportSIP` after `initDevice()`/`init()`
+resolves either way.
+
+**How to apply**: any future capability/state that `init()` derives from its own internal
+`attributes.cgi` call and stores as private state needs a second thought for consumers on the
+`attach()`-instead-of-`init()` path (currently just the native-TLS-proxy one, but the shape
+generalizes) — either expose the derivation method so the consumer can re-run it with its own
+response, or have `init()` itself stop being the only call site. Symmetric to the note above: when
+a report says a method "just doesn't seem to work" and there's *no* error anywhere even with proper
+`console.error` wiring in place, check whether the code path that would call it ever runs at all on
+whatever client-attachment path the reporter is actually using — don't assume every consumer goes
+through `init()`.
+
+## Temperature context-menu group (Radiometry Min/Max overlay) reuses the ONVIF overlay's shape, deliberately as a *second* container
+
+Added 2026-09-14, requested directly by the user: `attributes.cgi`'s per-channel
+`BoxTemperatureDetection` gates a new "Temperature" context-menu group (a "Coordinate" flyout
+submenu with a Show/Hide toggle) that draws red (Max)/blue (Min) dots from ONVIF Radiometry Event
+notifications (`tns1:VideoAnalytics/Radiometry/BoxTemperatureReading`, `ttr:BoxTemperatureReading`).
+
+Two design decisions worth remembering:
+
+1. **This is a structurally different ONVIF shape from the existing `VideoAnalytics` overlay** — an
+   ONVIF *Event* (`tt:Event/wsnt:NotificationMessage`, WS-Notification), not a
+   `tt:VideoAnalytics/tt:Frame`. It could not be bolted onto `parseOnvifVideoAnalyticsFrameFromValue`
+   at all; it needed its own walk (`parseOnvifBoxTemperatureReadingFromValue`, `util/onvifMetadata.ts`)
+   matching on `wsnt:Topic`'s text (by suffix, since the real topic string is the fully-namespaced
+   `tns1:VideoAnalytics/Radiometry/BoxTemperatureReading`). `onRTSPOverWebSocketMeta()` tries the
+   Frame parse first and only attempts the Radiometry parse if that came back `null` — the two
+   shapes are mutually exclusive per metadata chunk sent over the wire, so this is a plain either/or
+   with no ambiguity, not a heuristic.
+2. **The two dots live in a second, independent `<div>` (`OnvifOverlay.temperatureContainer`), not
+   more pooled children of the existing `boxPool`/`labelPool` container.** The existing container's
+   `hidden` state is driven solely by the "ONVIF Event" toggle (`visible`), and its box/label
+   rendering never independently checks `visible` — only the container's own `hidden` attribute
+   hides everything inside it. Sharing one container between two features with genuinely
+   independent user-facing toggles ("ONVIF Event" vs. the new "Coordinate" switch) would mean
+   turning Coordinate on while ONVIF Event is off unhides whatever bounding boxes happen to be
+   cached in the pool too. A second container with its own `temperatureVisible` flag sidesteps this
+   cleanly without touching the existing, already-correct box/label logic at all — the cost is a
+   second `applyHidden()`-style method and remembering to extend `setSuppressed()`/`destroy()` for
+   both containers (the native-controls-stacking problem `setSuppressed()` exists for applies
+   identically to the new container, since it's `position: absolute` over the video the same way).
+
+**Coordinate space is an explicit, flagged assumption, not a confirmed fact**: `MaxTemperature
+CoordinatesX/Y`/`MinTemperatureCoordinatesX/Y` are mapped through the same intrinsic-pixel-space
+math as `BoundingBox`/`CenterOfGravity` (REQ-PLY-112's real-device-confirmed finding), purely by
+analogy — this specific reading type is unverified against a real device. If a real capture ever
+shows the dots landing at a visibly-wrong-but-consistent offset (not simply missing), check whether
+the thermal sensor's own resolution differs from the visible-video intrinsic size this assumption
+maps against, same as `parseBoundingBox`'s own real disproof once did for the original
+`Transformation`-inverse-apply guess.
+
+**How to apply**: capability-gated context-menu features on this element follow a now-established
+three-part shape worth reusing verbatim for the next one — (1) a plain property (not
+`attributeChangedCallback`, see `android`'s own comment on why that path is a dead end for real
+booleans) the consuming page sets after reading its own capability source, (2) an `applyXMenuState()`
+method called both from that property's setter and once right after the group is built (covers
+either ordering of "capability known" vs. "menu built"), (3) the group's row `display: none` by
+default rather than always-present-with-a-status-dot (that latter shape is `applyOnvifOverlayMenuState()`'s
+own deliberate choice for a feature that's *always relevant once SIP/ONVIF is on*, not for one that's
+only relevant on capable hardware at all).
+
+## Temperature group: a real device can report multiple detection areas, one `ItemID` per metadata message, not batched
+
+Reported directly by the user, 2026-09-15, immediately after the Temperature group first shipped
+(2026-09-14): on a device with more than one Radiometry detection area configured, only the most
+recently received area's Min/Max dots ever showed on screen — switching between areas over time
+instead of showing all of them at once. The user pasted two consecutive real `onmeta` payloads
+proving the shape: one message carrying `ItemID="B"`'s reading, the next (about a second later)
+carrying `ItemID="A"`'s, each a completely separate `tt:MetadataStream`/`tt:Event` document — never
+more than one `ttr:BoxTemperatureReading` per message.
+
+The original design (both the parser and `RTSPOverWebSocket`'s cache) implicitly assumed exactly one
+reading existed at a time — `parseOnvifBoxTemperatureReadingFromValue` returned the *first* match and
+stopped, and `onvifLastTemperatureReading` was a single nullable field, unconditionally overwritten
+by whatever the parser returned. Neither of those was wrong on its own terms (each message really
+does contain exactly one reading) — the bug was in the caching layer treating "a new message arrived"
+as "here is the complete current state," when for this event type it's actually "here is one more
+piece of a larger, address-by-`ItemID` state" that needs *merging*, not *replacing*. This is the
+opposite lifecycle from the sibling `tt:VideoAnalytics`/`tt:Frame` overlay, where each `Frame` **is**
+deliberately treated as the complete current object list (`docs/ROADMAP.md` M-4's own accepted
+"each Frame is a full refresh" design) — the two ONVIF metadata shapes this file now parses have
+genuinely different accumulation semantics, and it's a mistake to assume one implies the other.
+
+Fixed by: (1) pluralizing the parser
+(`parseOnvifBoxTemperatureReadingFromValue`/`parseOnvifBoxTemperatureReading` →
+`parseOnvifBoxTemperatureReadingsFromValue`/`parseOnvifBoxTemperatureReadings`) to return every match
+per call instead of just the first — cheap, and correct even in the untested case a device *does*
+batch multiple readings into one message; (2) replacing the single cached field with
+`onvifTemperatureReadingsByItemId: Map<string, OnvifBoxTemperatureReading>` on `RTSPOverWebSocket`,
+merged via a new `mergeTemperatureReadings()` (`Map.set()` per `ItemID`, never evicting an entry —
+same "no staleness" gap already accepted for the box overlay); (3) `OnvifOverlay`'s two static dots
+became three parallel pools (max dot / min dot / area label), resized to the current reading count
+every render, mirroring `boxPool`/`labelPool`'s own established pooling shape.
+
+Also requested in the same report: label each area with its `AreaName` (`ttr:BoxTemperatureReading`'s
+`AreaName` attribute, a new field added to `OnvifBoxTemperatureReading`), positioned below the Max
+dot. Every real capture seen so far reports `AreaName=""` even with multiple named areas configured
+— rendering an empty label would defeat the entire point once more than one area is active
+simultaneously, so `OnvifOverlay.renderTemperatureReadingAt()` falls back to `ItemID` whenever
+`AreaName` is empty, which is what a real capture actually shows today (`"A"`/`"B"` labels, not the
+configured area names). This fallback is this codebase's own addition, not something the user asked
+for explicitly — worth revisiting if a future capture ever shows a real, non-empty `AreaName`.
+
+**How to apply**: when a new ONVIF metadata shape is added, don't assume its accumulation semantics
+without checking a real capture across *multiple* messages, not just one — a single example payload
+looks identical whether the right model is "this replaces everything" or "this is one piece of a
+larger keyed state," and guessing wrong here manifests as data silently disappearing (the previous
+area's dots vanish) rather than an error, exactly the failure mode this bug report described.
+
+## Temperature group follow-up: one label per reading isn't enough once each dot needs its own identity
+
+Immediate same-day follow-up to the multi-area fix above, reported directly by the user: after the
+fix, multiple areas' dots showed correctly, but the Min coordinate never displayed an `AreaName`
+label at all — only Max did. Root cause was a design choice made when the label was first added
+(2026-09-14): `renderTemperatureReadingAt()` positioned exactly one label per *reading*, anchored
+under the Max dot, on the reasoning that both dots in a pair share the same area identity so one
+label seemed to cover it — which is true for *identity*, but the user's actual expectation was that
+*both* coordinates get their own visible label, and in hindsight a shared label also has nowhere
+obvious to show each dot's own temperature value (Max and Min necessarily differ).
+
+Fixed by splitting the single `temperatureAreaLabelPool` into `maxTemperatureLabelPool`/
+`minTemperatureLabelPool`, one per dot, each showing that dot's own reading (`AreaName`/`ItemID` +
+its own temperature, e.g. `"A 417.7°"` for Max and `"A 413.5°"` for Min) rather than an area-only
+label duplicated twice — packs more information into the same one small element per dot instead of
+needing a second separate value display.
+
+Same report also asked for a smaller, more efficient visual format ("dot이 너무 크다... 더 작고 더
+효율적인 형식을 추천해 주세요") — an open-ended design request, not a specific spec. Answered with:
+dot diameter `10px` → `6px`; label font `11px` → `9px` with tighter padding (`1px 4px` → `0 3px`)
+and a shorter line-height; the below-dot label offset shrunk from `8px` to `5px` to match the
+smaller dot radius. Combining identity+value into one tag (rather than two elements per dot) was
+part of the "more efficient" answer, not just the size reduction.
+
+**How to apply**: when a single visual element is asked to represent a *pair* of related values
+(here, Max and Min of the same area), consider whether the pair genuinely shares everything that
+element shows, or only shares part of it (identity) while differing on the rest (value) — collapsing
+to one shared element loses whichever part actually differs. Also, an open-ended "make it more
+efficient, you decide" request is an invitation to combine/simplify, not just to shrink existing
+elements — here that meant merging a would-be separate temperature readout into the same label
+already showing the area name, rather than adding a fifth pooled element type per dot.
+
+## Early Fire Detection context-menu group (added) — REQ-PLY-121/124
+
+Requested directly by the user, `SunapiManager.ts`'s docblock literally namechecked as the starting
+point. For a channel whose `attributes.cgi` advertises `Eventsource/Support/EarlyFireDetection`, the
+flat "ONVIF Event" toggle (REQ-PLY-115) is replaced by an "Onvif Event" flyout group with two rows:
+
+- **Smoke** — takes over the flat toggle's own box/label overlay (`OnvifOverlay.container`/
+  `boxPool`/`labelPool`), but filtered (`setSmokeOnly(true)`, `isSmokeObject()`) to only objects whose
+  best `classCandidate.type` is `Smoke`. A channel *without* the capability keeps showing every
+  object under the unchanged flat toggle — the two behaviors share the same pool/container/`visible`
+  flag rather than needing a parallel one, since a channel is one or the other, never both
+  simultaneously (`RTSPOverWebSocket.earlyFireDetection` setter flips `setSmokeOnly()` alongside
+  `applyOnvifEventMenuStructure()`).
+- **Early Fire Detection** — a Show/Hide toggle for a *fourth* independent `OnvifOverlay` surface
+  (`earlyFireDetectionContainer`) drawing one box (the axis-aligned bounding rectangle of each
+  configured rule's `Coordinates` polygon — not its exact outline, matching this file's existing
+  "plain `<div>`, not SVG" convention) plus a label (`RuleName` + `Avg`/`Min`/`MaxTemperature` once
+  available) per rule.
+
+**Architectural choice, not incidental**: unlike SIP call polling (which lives entirely inside
+`SunapiManager`/`RTSPOverWebSocket`'s own internal `_sunapiMng`, with no host-page involvement at
+all), Early Fire Detection's actual network calls are driven by the **consuming page**
+(`wisenet-camera-discovery`'s new `earlyFireDetection.ts` module, via `state.getSunapiManager()` —
+the same *outer*, page-owned `SunapiManager` instance `getTemperatureDifferenceRules()` already uses
+for the Temperature Difference rule catalog), not by this element's own internal `_sunapiMng`. This
+element has no `eventsources.cgi` access of its own by design (same reasoning
+`temperatureDifferenceRuleCatalog`'s own field comment gives) — it only dispatches
+`earlyfiredetectionshow` on toggle and accepts results back via `earlyFireDetectionRules`/
+`earlyFireDetectionReadings` properties, mirroring `temperatureDifferenceRules`'s existing
+plain-array-not-Map shape. The polling loop itself (`startEarlyFireDetectionPolling()`/
+`stopEarlyFireDetectionPolling()`, 1s interval, requested directly by the user) DOES live inside
+`SunapiManager.ts` (dispatching `earlyfiredetectionreading` on itself) — same self-contained-interval
+shape as `startSipCallPolling()` — just invoked on the host's own instance rather than this element's
+internal one, since that's where the fetch already happens.
+
+**Unverified**: `Coordinates` (x/y up to ~1878×1452 in the sample data given) is assumed to already
+be intrinsic video pixel space, by analogy with `tt:BoundingBox`/`CenterOfGravity` (REQ-PLY-112) —
+not confirmed against a real Early Fire Detection-capable device. The two `eventsources.cgi` view
+endpoints (`earlyfiredetection`/`earlyfiredetectionoptions`) are requested without a `Channel=` query
+param, exactly as the user's own URLs specified — the caller's channel is picked out of the response
+array client-side (`findChannelEntry()`) rather than assumed to be `[0]`, unlike
+`getTemperatureDifferenceRules()`'s `Channel=<N>`-scoped request.
+
+**How to apply**: when a new per-channel capability needs actual REST calls (not just visibility
+toggling of already-flowing metadata, unlike Coordinate/Difference), route the calls through the
+*consuming page's* `SunapiManager` instance via a dispatched player event + property setters, not
+through the player element's own internal `_sunapiMng` — that instance exists for the stream
+connection itself, not as a side-channel for business/config features the host page owns.
+
+**Follow-up, same day (REQ-PLY-125)**: the user reported that `stop()` needed to also reset the
+"Smoke"/"Early Fire Detection" switches themselves back to Off, not just hide their overlay —
+`stop()` already did the "hide overlay" half for Coordinate/Difference/Smoke's shared `visible` flag
+(`setVisible(false)`/`setTemperatureVisible(false)`/`setDifferenceVisible(false)`), but none of those
+existing calls touch a switch's own `SwitchController.setValue()`, and Early Fire Detection's own
+`earlyFireDetectionVisible` flag (a fourth, independent container) wasn't covered by any of them
+either — a real gap, not something `setVisible(false)` happened to already handle. Fixed by having
+`stop()` explicitly call `smokeSwitch?.setValue(false)`/`earlyFireDetectionSwitch?.setValue(false)`
+(visual-only, doesn't fire `onChange` — see `Switch.ts`), plus manually doing what Early Fire
+Detection's own `onChange(false)` does: `setEarlyFireDetectionVisible(false)`, clearing
+`earlyFireDetectionRuleCatalog`/`earlyFireDetectionReadingsByIndex`, and dispatching
+`earlyfiredetectionshow` so the consuming page's poll actually stops. Scoped to exactly the two rows
+the user named — the pre-existing Coordinate/Difference/flat-"ONVIF Event" switches keep their
+existing "overlay hides, switch stays visually On" behavior, since the user didn't ask to change
+those and it may be intentional there.
+
+**Second follow-up (REQ-PLY-126) — the real bug, `stop()` alone wasn't the whole story**: the user
+reported the `action=check` poll *still* firing after playback stopped. The `stop()` fix above only
+covers what happens when `stop()` is actually called — but the poll runs on the **consuming page's
+own** `SunapiManager` instance (see this section's own "Architectural choice" note above), which has
+a *separate* lifecycle from this element's RTSP stream: turning the consuming page's SUNAPI-connection
+toggle off, or reconnecting to a different device/channel, are both real ways the poll's target
+becomes stale or should stop, and neither one calls this element's `stop()` at all. Fixed two ways:
+(1) extracted `stop()`'s Early Fire Detection reset block into its own public `stopEarlyFireDetection()`
+method, so it's callable independent of stopping actual video playback; (2) `wisenet-camera-discovery`'s
+`device.ts` now calls it directly at both of *its own* connection-lifecycle boundaries —
+`on_change_use_sunapi_client()`'s Off branch (SUNAPI turned off, no reconnect happens) and
+`initSunapiManager()` itself, right at the top (covers every reconnect path in one place, since
+`changehostname`/`changeport`/`changehttptype`/`changechannel`/the On branch all funnel through it).
+
+**How to apply**: a periodic poll driven by a UI toggle needs its stop condition tied to *every* way
+its own resource (here: a specific SUNAPI connection to a specific device/channel) can become invalid
+or torn down — not just the one method that happens to share a name with "stop." When the poll and
+the toggle that starts it live in different lifecycle domains (RTSP stream vs. SUNAPI connection
+here), enumerate the actual teardown/reconnect points of the domain the poll really belongs to, rather
+than assuming the more obvious-sounding lifecycle method covers it.
+
+## Temperature Difference: a live event with no data of its own, joined against a separately-fetched catalog
+
+Added 2026-09-15, requested directly by the user, alongside the Temperature group's existing
+Coordinate row. `attributes.cgi`'s `Eventsource/Support/TemperatureDifference` is a genuinely
+separate per-channel capability from `BoxTemperatureDetection` (confirmed live: `attributes.cgi`
+carries independent `MaxBoxTemperatureDetectionArea`/`MaxTemperatureDifferenceRule` limits) — a
+different rule engine entirely, not a variant of Box Temperature Detection's own ROI config. The
+initial spec ambiguity: the user's own `eventsources.cgi?msubmenu=boxtemperaturedetection` sample
+(pasted first, before the correct endpoint) has `AreaName`/`ThresholdTemperature` per ROI, which
+looked tempting to reuse directly — but the live ONVIF event's `RuleName` ("test2") is a free-form
+name from a *different* identifier space than ROI `AreaName` ("A"/"B"), confirmed once the user
+fetched the actual `msubmenu=temperaturedifference` endpoint and it returned its own independent
+`Rule` list (`RuleIndex`/`RuleName`/`ThresholdTemperature`/`Source`) with no relation to ROI names at
+all. Lesson: when a spec mentions two similarly-named features/endpoints, don't assume one's
+already-known response shape covers the other just because they share vocabulary (`ThresholdTemperature`,
+`AreaName`-vs-`RuleName`) — ask for the *actual* endpoint's real response before designing the join.
+
+Design shape, informed directly by the multi-`ItemID` lesson already learned for Coordinate (see
+this file's own "Temperature group: a real device can report multiple detection areas" entry above):
+this shipped accumulate-by-key (`Map<RuleName, ...>`) and array-returning parsers from the very
+first version, not as a follow-up fix. One asymmetry from Coordinate's own map, deliberate: Difference
+entries are *removed* (`Map.delete()`) when a rule's `State` turns `false`, not kept forever the way
+`onvifTemperatureReadingsByItemId` accepts staleness — an inactive rule genuinely has nothing to
+show, unlike a temperature reading (still meaningful until superseded). This meant
+`renderOnvifOverlay()`'s own early-return guard needed to check the Map's *existence*, not its size —
+gating on `size > 0` would skip the exact render call that empties the Map (the last active rule
+turning inactive), leaving a stale badge on screen forever with no later event ever arriving to fix
+it, since a `Map` with 0 remaining entries produces no more events to trigger a redraw.
+
+Also structurally new among this file's ONVIF overlay pieces: the live event carries *no*
+`ThresholdTemperature` at all, only `RuleName`+`State` — the actual value lives in a wholly separate
+REST fetch (`SunapiManager.getTemperatureDifferenceRules()`), joined client-side. Every other ONVIF
+metadata shape here (`VideoAnalytics`, `BoxTemperatureReading`) is fully self-contained per message;
+this is the first one requiring a second, independently-fetched data source to become meaningful at
+all — and the resolution has to tolerate the catalog fetch not having landed yet (a `RuleName` with
+no catalog entry is silently skipped, not shown with a garbage/missing threshold).
+
+**How to apply**: before assuming a live event and a REST endpoint share an identifier space (here,
+`RuleName` vs. ROI `AreaName`), verify against the actual field values, not just similar-sounding
+field *names* — `ThresholdTemperature` appearing in both `boxtemperaturedetection` and
+`temperaturedifference` responses did not mean they were the same threshold or the same rule system.
+
+## Context menu could render off-screen — clamp was against the local box only, not the viewport (fixed)
+
+Reported directly by the user with screenshots (`wisenet-camera-discovery`): the right-click context
+menu (`contextmenuDiv()`, `RTSPOverWebSocket.ts`) could render partly or fully outside the visible
+browser window — in a narrow browser window, and when right-clicking near the right side of one tile
+in a multi-camera grid layout.
+
+An edge clamp already existed (see the earlier "Context menu: ONVIF Event toggle 'disappeared'"
+entry's siblings, and the boundary-clamp code comment at the call site): after positioning the menu
+at `e.offsetX`/`e.offsetY`, it computed `maxLeft`/`maxTop` from `this.clientWidth`/`this.clientHeight`
+and pinned the menu inside that. That's the correct containing block for a `.menu` absolutely
+positioned relative to `this` (`position: relative`, set once for all this element's overlay panels),
+so it does keep the menu inside `this`'s own box. The gap: `this`'s own box is not the same thing as
+the visible viewport. A `<rtsp-over-websocket>` instance can be — and in a multi-camera dashboard
+routinely is — wider or taller than the browser window itself, or positioned such that its right/
+bottom edge falls outside the visible area even though the element's local coordinate space still has
+"room" for the menu. A menu perfectly inside `this`'s local box can therefore still render off the
+actual screen.
+
+Fixed by adding a second clamp computed from `this.getBoundingClientRect()`: `window.innerWidth -
+containerRect.left - el.offsetWidth` (and the `innerHeight`/`.top`/`offsetHeight` equivalent) gives
+the maximum local `left`/`top` that keeps the menu's rendered box within the viewport, in the same
+coordinate space the existing local clamp already uses (both are relative to `this`'s own origin) —
+so the two bounds combine with a plain `Math.min()`, no coordinate-space conversion needed. If `this`
+itself is wider than the viewport, the viewport-based bound can be negative; `Math.max(0, ...)` floors
+it at 0 (menu pinned to `this`'s own left/top edge — the best available position, since moving the
+*container* is out of scope for a context-menu positioning fix).
+
+**How to apply**: when clamping an absolutely-positioned overlay to "stay inside its container," check
+whether the container itself can ever be larger than the viewport it's rendered in — if so, a
+container-relative clamp alone is not sufficient to keep the overlay on-screen; also clamp against
+`getBoundingClientRect()` vs. `window.innerWidth`/`innerHeight`, converted to the same local coordinate
+space, and take the tighter of the two bounds.
+
+## Temperature group capability-loss cleanup: `stop()` isn't the only lifecycle boundary that matters
+
+Added 2026-09-15, requested directly by the user right after Temperature Difference itself shipped —
+and independently rediscovered, essentially simultaneously, by a concurrent session working on Early
+Fire Detection in the same files (see that group's own REQ-PLY-125/126 entries in `docs/SRS.md`/
+`docs/player/10-onvif-metadata-overlay.md`). Same root cause both times: this element's `stop()`
+already correctly reset every ONVIF-overlay-related toggle/cache (see REQ-PLY-115/119's own `stop()`
+handling), but a **channel switch while still connected** doesn't go through `stop()` at all —
+`wisenet-camera-discovery`'s `device.ts` re-runs `initSunapiManager()` on every channel change, which
+re-detects capability and re-sets `temperatureDetection`/`temperatureDifference` directly, with no
+`stop()`/`play()` cycle in between. Reported symptom: switching from a channel that supported Box
+Temperature Detection/Temperature Difference to one that didn't left the *previous* channel's
+dots/labels or active-rule banner still visible, the underlying data (`onvifTemperatureReadingsByItemId`/
+`onvifActiveTemperatureDifferenceStates`) still cached, and — the part that read as "something's
+broken in the context menu" rather than "stale overlay" — the Coordinate/Difference switch still
+visually showing "On" from the old channel, since nothing had ever told it otherwise.
+
+Fixed at the narrowest correct point: the `temperatureDetection`/`temperatureDifference` property
+setters themselves now compare the incoming value against the current one, and on a `true` -> `false`
+transition specifically (not merely "value is false" — a device that never supported the capability at
+all has nothing to clean up), clear the relevant cached data, force-hide the relevant overlay, and
+reset the relevant switch to Off via `setValue()` (doesn't fire `onChange`, no redundant loop). This
+is deliberately *not* wired through `stop()` or a new public method — unlike Early Fire Detection
+(REQ-PLY-126), which genuinely needed one because its 1s poll runs on the *consuming page's own*
+`SunapiManager` instance and nothing else could reach in to stop it, Temperature Detection/Difference
+data arrives passively over the metadata track with no poll to stop, and the consuming page already
+re-invokes these exact setters on every reconnect — so reacting inside the setter itself covers every
+call site for free, with no equivalent "also remember to call X at every connection boundary"
+requirement on the consuming side.
+
+One implementation subtlety worth remembering: `onvifActiveTemperatureDifferenceStates` is `.clear()`d
+in place, not reassigned to `null`/`undefined`, specifically because `renderOnvifOverlay()`'s own
+early-return guard checks that Map's *existence*, not its size (a deliberate choice from when the
+feature first shipped, to let an active-rule-turning-inactive's own removal still trigger the render
+that clears its badge — see this file's earlier "Temperature group follow-up" entry). Reassigning to
+`null` here would have skipped that guard's "still exists, still worth rendering" path entirely,
+leaving the just-cleared badge's stale DOM node hidden-but-present instead of actually removed.
+
+**How to apply**: when a feature reacts to `stop()` for cleanup, ask whether the same cleanup is also
+needed on a *different* lifecycle signal that doesn't route through `stop()` at all — a capability
+flag going from supported to unsupported (this entry), a poll owned by a different object entirely
+(REQ-PLY-126), etc. `stop()` handling something correctly is not evidence that the feature's full
+lifecycle is covered.
+
+## Temperature group's own `stop()` had the exact gap its sibling entry above warned about (REQ-PLY-129)
+
+Added 2026-09-15, real bug reported directly by the user right after the capability-loss cleanup
+entry above shipped: "Temperature Difference 정보가 이제 보이지 않네요" (Temperature Difference info no
+longer shows), clarified on follow-up as "행은 있고 토글도 On인데 배너가 안 뜨음" (the row is there and the
+toggle reads On, but the banner never appears). This is the mirror-image failure of the previous
+entry: that fix covers a capability `true`→`false` *transition* inside the property setters, but a
+plain stop-and-reconnect to the *same*, still-fully-capable channel never goes through that code path
+at all — the capability value never changes, so the setter's before/after comparison sees nothing to
+react to.
+
+The actual root cause was sitting in `stop()` itself, and had already been diagnosed once — for a
+different pair of switches — by the concurrent Early Fire Detection session's own REQ-PLY-125 fix:
+`stop()` called `onvifOverlay?.setTemperatureVisible(false)`/`setDifferenceVisible(false)`, correctly
+hiding the overlay's rendered content, but never called `temperatureCoordinateSwitch?.setValue(false)`/
+`temperatureDifferenceSwitch?.setValue(false)` — so the switch's own visual On/Off state survived a
+stop untouched. `onvifOverlaySwitch` (the plain "ONVIF Event" toggle, predating both Temperature
+features) had the identical gap the whole time, just never reported because that overlay has no
+persistent banner to look "wrong" without — a hidden bounding-box overlay with a stuck-On switch looks
+identical to a genuinely-empty frame. On reconnect, the switch renders On from stale state, but no new
+render has populated fresh data yet, so from the user's perspective the toggle is on and nothing shows
+— easy to misread as a data/parsing bug rather than a pure UI-state bug, which is exactly what
+happened here.
+
+Fixed by adding the three missing `setValue(false)` calls (`onvifOverlaySwitch`, in addition to the
+two Temperature switches) directly into `stop()`, next to its existing `setXVisible(false)` calls.
+`setValue()` doesn't fire `onChange` (see `Switch.ts`'s own doc comment), so this is a pure visual
+reset with no redundant re-render triggered.
+
+**How to apply**: whenever a `stop()`/teardown path calls `setXVisible(false)` on an overlay, check
+whether the *switch controlling that overlay* also needs `setValue(false)` — hiding content and
+resetting the control that toggles it are two separate calls, and a switch left showing stale state
+is the kind of bug that only becomes visible once the content it controls is something persistent
+enough to be missed (a banner) rather than something that just silently isn't there (a bounding box).
+REQ-PLY-125 found and fixed this for the "Onvif Event" group's own switches; this entry is the same
+gap, independently rediscovered for Temperature's switches shortly after — worth grepping for
+`setVisible(false)`/`setXVisible(false)` calls in `stop()` and confirming a matching `setValue(false)`
+sits next to each one, rather than assuming REQ-PLY-125's fix generalized automatically.
+
+## Real gap found in the "Smoke" filter — the vendor's non-standard bare `tt:Type` was the *only* place Fire/Smoke actually lived (REQ-PLY-128)
+
+The "Smoke" row (REQ-PLY-121) never showed anything on a real device, even when the camera was
+genuinely reporting Smoke — the user provided two real `onmeta` captures as proof, one classified
+`Fire`, the other `Smoke`. Root cause: `onvifMetadata.ts`'s `parseClassCandidates()` only ever read
+the standard ONVIF `tt:ClassCandidate` list, per this file's own prior comment calling the vendor's
+non-standard bare `<tt:Type Likelihood="...">TypeName</tt:Type>` sibling under `tt:Class`
+"deliberately not special-cased" — a decision made without a real device payload proving it mattered.
+Both captures show *why* it does: the standard `ClassCandidate` alongside it always reports the
+generic, uninformative `Other` at the exact same `Likelihood` the vendor field reports for the real
+classification (`Other 0.55` + `Fire 0.55`; `Other 0.74` + `Smoke 0.74`) — `isSmokeObject()`'s
+`classCandidates.some(type === 'smoke')` check had nothing to ever match against, since "Smoke" never
+appeared in `classCandidates` at all.
+
+Fixed by adding `parseVendorClassType()` — with `MetaDataParser`'s `attributesGroupName: '@attributes'`/
+`textNodeName: 'value'` config, this bare element (unlike a plain `<tt:Type>Other</tt:Type>` with no
+attributes, which `parseTagValue` collapses straight to a string) parses to `{ '@attributes':
+{ Likelihood: '0.55' }, value: 'Fire' }` — an object, not a string, purely because it happens to carry
+an attribute. Pushed **first**, ahead of the `ClassCandidate` entries, in `parseClassCandidates()`'s
+result array: `RTSPOverWebSocket`/`OnvifOverlay`'s best-candidate `reduce()` keeps the first element on
+a tied `Likelihood` (strict `>`, not `>=`), so ordering alone — with no change to that reduce logic —
+was enough to make it prefer `Fire`/`Smoke` over `Other`.
+
+**Also added, requested in the same message**: a "Fire" row, sibling to "Smoke", independently
+toggleable. This retired the earlier `smokeOnly: boolean` design (which could only express "show
+Smoke-filtered" or "show everything" — no room for a second, independent filter) in favor of
+`smokeVisible`/`fireVisible: boolean`, whose union now drives both `render()`'s object filter and
+`applyHidden()`'s container visibility. Real consequence of this rewrite: `stop()`'s existing
+`setVisible(false)` call no longer implicitly hides Smoke (it shared `visible` before, under
+`smokeOnly`) — `stopEarlyFireDetection()` now explicitly calls `setSmokeVisible(false)`/
+`setFireVisible(false)` too, alongside the switch resets.
+
+**How to apply**: a "we deliberately don't parse X, it's non-standard" comment is a decision made
+under whatever information existed at the time — it stops being correct the moment a real payload
+proves the "non-standard" field is actually where the useful information lives, standard-compliant or
+not. When a filter/check never seems to match anything on real hardware despite matching the
+obviously-correct field name, verify what the *actual* wire payload contains before assuming the
+filter logic itself is wrong.
+
+**Correction, same day — the "vendor-only, non-standard" framing above was itself wrong**: the user
+asked directly whether the Fire/Smoke `tt:Type` shape actually conforms to the ONVIF standard, rather
+than accepting this entry's own "vendor-only" claim at face value. Fetched and read ONVIF's own
+published `metadatastream.xsd` directly (`https://www.onvif.org/ver10/schema/metadatastream.xsd`) to
+check, instead of continuing to assume: `tt:Class` is typed `ClassDescriptor`, whose actual schema is
+
+```xsd
+<xs:complexType name="ClassDescriptor">
+  <xs:sequence>
+    <xs:element name="ClassCandidate" type="tt:ClassCandidate" minOccurs="0" maxOccurs="unbounded"/> <!-- Deprecated -->
+    <xs:element name="Extension" type="tt:ClassDescriptorExtension" minOccurs="0"/> <!-- Deprecated -->
+    <xs:element name="Type" type="tt:StringLikelihood" minOccurs="0" maxOccurs="unbounded"/>
+    <xs:any namespace="##any" processContents="lax" minOccurs="0" maxOccurs="unbounded"/>
+  </xs:sequence>
+</xs:complexType>
+```
+
+`ClassCandidate` (`Type`/`Likelihood` as two child elements, `Type` restricted to a fixed
+`Animal`/`Face`/`Human`/`Vehical`[sic]/`Other` enum) is the one **explicitly marked deprecated** in
+ONVIF's own schema. The bare `Type` element (`StringLikelihood` — free-form string text, `Likelihood`
+as an XML *attribute*) this repo's own comments called "vendor-only... not standard ONVIF" is in fact
+the *current, non-deprecated* field — the "vendor" framing above and every comment repeating it (this
+file's own prior entry included) was simply incorrect, not a simplification of something genuinely
+ambiguous. Function renamed `parseVendorClassType()` → `parseStringLikelihoodTypes()` to stop
+perpetuating the wrong name.
+
+**Second, more important consequence of getting the schema right**: `StringLikelihood`'s `Type`
+element is `maxOccurs="unbounded"`, not singular as the original (wrong) "vendor extension" framing
+had implicitly assumed (`parseVendorClassType()` read `classDescriptor['tt:Type']` as one bare object).
+`fast-xml-parser` only wraps a *repeated* element in an array — a device reporting a single `Type`
+(every real capture seen so far) still parses to one bare object, so this bug was real but silent: a
+device reporting more than one simultaneous classification (e.g. both `Fire` and `Smoke` on the same
+object) would have had `parseVendorClassType()`'s `typeof vendorType !== 'object'` guard pass (arrays
+are `typeof 'object'` in JS) but then read `undefined` from `vendorType['@attributes']`/`vendorType.value`
+(array indices, not those property names), silently returning zero candidates for an object that
+actually had classifications. Fixed with `toArray()`, same normalization this file already uses
+everywhere else repeated-vs-single XML elements matter.
+
+**Also revised the merge strategy**: the original fix pushed the `Type` candidate first and relied on
+`Array.reduce`'s first-wins-ties behavior to prefer it over the deprecated `ClassCandidate` entry at an
+*equal* `Likelihood` — which happened to work for both real captures (both reported identical values
+for the deprecated and current fields) but would have picked the deprecated `ClassCandidate` if its
+`Likelihood` were ever strictly higher, since a tie-break only helps on exact ties. Now
+`parseClassCandidates()` returns the `Type` list outright when non-empty and only falls back to
+`ClassCandidate` when a device reports no `Type` entries at all — a deprecated field should never
+outrank the current one on numeric value alone.
+
+**How to apply**: don't let an earlier session's own "confirmed non-standard" comment stand as
+authoritative just because it already exists in the codebase — a claim about an external standard is
+exactly the kind of thing worth fetching the actual spec for when asked to verify it, rather than
+re-deriving from what's already written (which may itself have been the original mistake). Getting the
+real schema also surfaced a second, unrelated bug (`maxOccurs="unbounded"` vs. the code's implicit
+single-value assumption) that pure behavioral testing against the two available captures (which only
+ever had one `Type` element apiece) would never have caught.
+
+## Submenu flyout (Audio/Onvif Event/Temperature) clipped at the container/viewport edge — replaced with inline expansion instead of adding a second clamp
+
+Direct follow-up to this file's own "Context menu could render off-screen" entry above, reported
+by the user with screenshots the same day: after that fix clamped the *top-level* `.menu` to the
+viewport, the three `.submenu-trigger` groups nested inside it (Audio, "Onvif Event", Temperature —
+all sharing one CSS shape, `CONTEXT_MENU_AUDIO_STYLE`) still used their original hover-revealed,
+`position: absolute; left: 100%` flyout panel, which had never had any edge-clamping of its own (a
+known, explicitly-accepted simplification when the Audio submenu was first built — see this file's
+"Context menu: ONVIF Event toggle 'disappeared'" entry). With the top-level menu now correctly
+pinned near the container/viewport edge in tight spaces, its flyouts started visibly clipping off
+the right side far more often than before — the original fix made the underlying problem *more*
+visible, not less, by successfully solving the more common case (the top-level menu itself
+overflowing) and leaving the flyout's own pre-existing gap exposed on its own.
+
+**Considered and rejected**: giving the flyout its own JS-measured edge-clamp, mirroring
+`clampContextMenuPosition()` — flip to `right: 100%` (open left of the trigger instead of right)
+when there's insufficient viewport room, same as a typical native context-menu submenu. Asked the
+user directly which they preferred; they chose inline expansion instead.
+
+**What shipped**: the submenu no longer floats. Clicking a group's header row (`.submenu-trigger`)
+toggles an `.expanded` class that reveals `.submenu` in normal document flow directly below the
+header, growing the top-level `.menu`'s own height in place. Since there's no second floating panel
+left to separately keep on-screen, there's nothing new to clamp *against the viewport* — but the
+menu's total height now changes after it's already open (unlike before, when only `toggleMenu('show')`
+itself needed a boundary check), so the existing clamp had to be turned into a re-runnable method
+(`clampContextMenuPosition()`, factored out of the previous fix's inline code) and called again after
+every expand/collapse, not just once on open.
+
+**A real layout gotcha hit along the way**: `.submenu-trigger` was `display: flex` directly (label +
+arrow as its two flex children) before this change, with `.submenu` appended as a *third* child once
+expanded. Flipping a flyout's `display` from `none` to `flex` in a hover-only, absolutely-positioned
+panel never had to reckon with the parent's own layout mode, since the panel was taken out of flow
+entirely (`position: absolute`) — but a normal-flow inline panel is not, so it would have joined the
+label/arrow as a third item in the same flex *row*, sitting beside them instead of below. Fixed by
+wrapping the label+arrow in a dedicated `.submenu-trigger-header` div (its own `display: flex` row)
+and leaving `.submenu-trigger` itself block-level — the header and the (conditionally block/flex)
+`.submenu` then stack vertically as ordinary block children, which is what "expand underneath the
+row" actually requires.
+
+**Two more knock-on fixes, both load-bearing rather than polish**:
+- The header click handler must call `stopPropagation()`. Every click anywhere inside this context
+  menu already bubbles up to `boundWindowClickHideMenuHandler` on `window`, which closes the whole
+  menu on any window click (existing "select an option, menu closes" behavior for the flat rows) —
+  without stopping propagation, clicking a header to expand its submenu would immediately trigger
+  that same close, so the submenu would never stay open long enough to be used.
+- `.submenu-trigger` is also `.menu-option`, so it inherits `CONTEXT_MENU_OPTION_HOVER_STYLE`'s
+  `:hover` background. That was fine when the row *was* just the header (collapsed), but once
+  expanded the same box now also contains the full `.submenu` panel underneath, so an unscoped
+  `:hover` highlighted that entire taller area — switch rows included — as if it were all one
+  hoverable option. Reset to `transparent` on `.submenu-trigger:hover` itself and reapplied only to
+  `.submenu-trigger-header:hover` (with a negative-margin/padding trick to still fill the same visual
+  bounds the original single-row hover used to).
+
+**How to apply**: when a `position: absolute` flyout/popover is causing edge-clipping and the fix is
+to make it a normal-flow, in-place expansion instead of adding a clamp, check whether the trigger
+element itself is `display: flex`/`grid` — if the toggled content is a direct sibling of the
+trigger's other children, it will lay out *alongside* them, not below, unless the always-visible
+header content is wrapped in its own flex row first so the trigger container itself can stay
+block-level.
+
+## Motion Detection (REQ-PLY-130/131) — two real ONVIF Event shapes report the same fact, and a "Window" `SimpleItemDescription` parses identically to a `SimpleItem`
+
+Added 2026-09-15, requested directly by the user with four real `onmeta` captures as proof. Two
+decisions worth recording, plus one near-miss caught before it shipped:
+
+**Two topics, one internal event.** A real device sends Motion Detection window state over *either*
+`tns1:VideoAnalytics/tnssamsung:MotionDetection` (a Wisenet vendor topic, `tt:Data`'s `Motion`
+SimpleItem, `"1"`/`"0"`) or the standard ONVIF Core `tns1:VideoSource/MotionAlarm` (`tt:Data`'s
+`State` SimpleItem, `"true"`/`"false"`) — the four captures given as proof included two of each. Asked
+the user directly rather than guessing which one to support: the answer was both, treated as
+equivalent triggers. `parseOnvifMotionDetectionEventsFromValue` matches on *either* topic suffix and
+reads whichever of `State`/`Motion` is actually present on that event (never both — they're mutually
+exclusive per the topic that carries them), normalizing into one `{ windowIndex, active }` shape
+regardless of which wire format produced it.
+
+**`tt:SimpleItemDescription` reuses `findSimpleItemValue()` as-is.** The `tt:Key` element carries the
+window index as `<tt:SimpleItemDescription Name="Window" Value="0"/>` — a different tag name from
+`tt:Source`/`tt:Data`'s `tt:SimpleItem`, but `MetaDataParser`'s `attributesGroupName: '@attributes'`
+config parses both into the identical `{ '@attributes': { Name, Value } }` shape, so the
+`findSimpleItemValue(simpleItem, name)` helper written for Temperature Difference's `RuleName`/`State`
+pair works against `tt:SimpleItemDescription` without any modification — just pass
+`key?.['tt:SimpleItemDescription']` instead of `source?.['tt:SimpleItem']`. Worth remembering next
+time a new ONVIF Event shape shows up with an unfamiliar element name: check whether it's actually the
+same `Name`/`Value` attribute pair under a different tag before writing a new parser helper.
+
+**Near-miss: REQ ID collision.** While drafting this change's own code comments, `REQ-PLY-129` was
+initially (wrongly) reused as this feature's requirement ID — it had already been assigned, the same
+day, to an unrelated fix (`stop()` not resetting the Temperature/ONVIF Event switches). Caught by
+grepping `docs/SRS.md` for the highest existing `REQ-PLY-*` number before finalizing any new ID, which
+turned up `129` already in use; the actual new IDs are `130`/`131`. **How to apply**: this repo had a
+concurrent session (or sessions) actively editing the exact same files during this change (evidenced
+by `git status` showing files this change never touched already modified, and multiple `tsc -b`
+processes running under different Node versions at once) — REQ-PLY IDs are assigned sequentially by
+convention, not reserved/locked, so always re-grep `docs/SRS.md` for `REQ-PLY-[0-9]+` and take the
+current max at the moment of writing, not whatever was true when the session started or what a memory/
+doc snapshot last recorded.
+
+## REQ-PLY-132 — `earlyFireDetection` capability *gain* left the old "Object Detection" toggle's stale `true` state drawing every object, unfiltered
+
+Found via code review (not a live user report) right after REQ-PLY-130 folded the flat "ONVIF Event"
+toggle into the "Onvif Event" group as a renamed "Object Detection" row. REQ-PLY-127/129 had already
+fixed the mirror-image bugs — a capability *loss* transition (`temperatureDetection`/
+`temperatureDifference` `true`→`false`) and `stop()` itself leaving a switch showing stale "On" — but
+neither covered a capability *gain* transition on `earlyFireDetection` specifically, because before
+REQ-PLY-130 the flat toggle and the "Onvif Event" group were mutually exclusive *shapes* (one replaced
+the other entirely), not two rows inside the same always-present group with independent switch state.
+
+**Repro**: on a plain (non-`earlyFireDetection`) channel, turn the "Object Detection" row's switch On
+(`onvifOverlaySwitch` → `OnvifOverlay.visible = true`, every detected object's box/label drawn,
+correct for that mode). Switch to a channel whose `attributes.cgi` advertises `EarlyFireDetection`
+(e.g. `wisenet-camera-discovery`'s `changechannel()` → `initSunapiManager()`, which calls
+`player.stopEarlyFireDetection()` but never `player.stop()` — confirmed by reading both
+`RTSPOverWebSocket.ts`'s `channel` attribute case, which only updates internal state and dispatches
+`'changechannel'`, and `device.ts`'s `changechannel()`, neither of which resets the ONVIF overlay).
+`stopEarlyFireDetection()` resets only `smokeSwitch`/`fireSwitch`/`earlyFireDetectionSwitch` and
+`smokeVisible`/`fireVisible`/`earlyFireDetectionVisible` — never `onvifOverlaySwitch`/`visible`, since
+those belong to a row it doesn't own. `earlyFireDetection = true` then runs
+`applyOnvifEventMenuStructure()`, which only sets the "Object Detection" row's `style.display = 'none'`
+— it doesn't touch the switch's value or `OnvifOverlay.visible` at all.
+
+**Result**: `OnvifOverlay.applyHidden()` computes `!(visible || smokeVisible || fireVisible) = !(true)
+= false` (container stays shown), and `render()`'s filter
+(`smokeVisible || fireVisible ? allObjects.filter(...) : allObjects`) falls through to the unfiltered
+branch since both are still Off — every detected object (not just Smoke/Fire) keeps drawing, while the
+now-visible "Smoke"/"Fire"/"Early Fire Detection" switches all correctly read Off. A visible
+state/UI desync: what the switches say and what's actually drawn disagree.
+
+**Fix**: `earlyFireDetection`'s setter (`RTSPOverWebSocket.ts`) now also calls
+`onvifOverlaySwitch?.setValue(false)`/`onvifOverlay?.setVisible(false)` on the `false`→`true`
+transition specifically — mirroring `stopEarlyFireDetection()`'s own "switch value doesn't imply
+`onChange`" reset shape for the other three switches in this group. `npx tsc -b` (`src/player`, run
+under a newer Node — the environment's default `/usr/bin/node` is v12, too old for this repo's
+`typescript`/`vitest`; `~/.nvm/versions/node/v22.23.2/bin` worked) is clean.
+
+**How to apply**: whenever a channel/capability-transition setter is added that changes which row of
+an always-present menu *group* is visible (REQ-PLY-130's shape), check whether the row being hidden
+owns a switch/overlay-flag pair that isn't covered by that same setter's or a sibling `stop*()`
+method's reset logic — REQ-PLY-127/129 covered "capability disappears" and "stream stops", but a
+group restructuring (rows swapping visibility within a group that itself never hides) is a third,
+easy-to-miss transition shape with the exact same "switch says one thing, overlay draws another" risk.
+
+## Temperature Difference badge "not displaying" — the real bug was a wrong assumption about the event's own on/off semantics (REQ-PLY-133)
+
+The user reported the "Difference" badge (REQ-PLY-122/123) never showing anything. Before assuming the
+`tns1:RuleEngine/Detection/TemperatureDifference` topic check itself was wrong (the same class of
+mistake the Fire/Smoke `tt:Class/tt:Type` schema misunderstanding turned out to be, see the entry
+above) — asked the user directly whether the topic string was being checked correctly, rather than
+guessing again. It was (`endsWith('RuleEngine/Detection/TemperatureDifference')`, confirmed correct).
+The actual bug was different and, in hindsight, more fundamental: **`State` is always `"true"` on a
+real device — it's a one-shot notification ("this rule just fired"), not a persistent on/off condition
+the way `mergeTemperatureDifferenceEvents()`'s original design assumed** ("`state === false` removes
+it"). Since a real device never sends `false`, an entry, once added, was never removed by anything —
+meaning the feature likely *was* technically drawing a badge, just one indistinguishable between "just
+triggered" and "triggered once, arbitrarily long ago," which reads as "nothing is happening" from a
+glance at the screen just as easily as "genuinely broken."
+
+Fixed with an explicit few-seconds auto-expiry per `RuleName` (`onvifTemperatureDifferenceExpiryTimers:
+Map<string, TimeoutHandle>`, `setTimeout` scheduled/cleared on every event for that rule, restarting
+the countdown on re-trigger rather than a fixed timer from first occurrence) plus a blink animation
+(`ONVIF_TEMPERATURE_DIFFERENCE_STYLE`, same `step-start` 1s shape as Motion Detection's own border
+blink) so a currently-relevant badge reads as "active right now," not a static, ambiguous banner.
+`State: false` handling itself was kept (still an immediate removal + timer cancel) rather than
+deleted — dead code against every device behavior confirmed so far, but a real future firmware
+sending it correctly would still work, and there's no cost to keeping a branch that simply never runs.
+
+Pending timers are canceled in `stop()`/`disconnectedCallback()` (new
+`clearTemperatureDifferenceExpiryTimers()`) — a `setTimeout` scheduled by a session that has since
+stopped/disconnected would otherwise still fire later, calling `renderOnvifOverlay()` (or mutating
+`onvifActiveTemperatureDifferenceStates`) against a session the caller believes is fully torn down.
+
+**How to apply**: (1) when a user reports a feature "isn't displaying" and the wiring all looks
+correct on inspection, consider whether it's actually displaying something indistinguishable from
+"nothing" — a badge with no expiry looks identical whether it's currently true or was true once, an
+hour ago; a UI that never actually resolves to a visibly different state for "this matters right now"
+vs. "this happened at some point" will read as broken even when every line of code ran exactly as
+written. (2) Before re-deriving a schema/protocol assumption from scratch a second time (the "is the
+topic check even right" question), ask the person who can directly observe the real behavior whether
+the specific thing you already wrote is correct — a yes/no confirmation from someone with the actual
+device is strictly cheaper than an independent re-verification, and narrows the search space
+immediately to what's actually still unconfirmed.
+
+## Box Temperature Detection ROI overlay (REQ-PLY-134/135) — new SUNAPI endpoint's real JSON shape, `PolygonCoordinates` vs `Coordinates`, and an `Enable` gate layered on top of existing capability flags
+
+Added 2026-09-15, requested directly by the user across a multi-part spec (SunapiManager `Enable`
+check, a new "Temperature" Show/Hide row drawing configured ROIs, folding the whole Temperature group
+into "Onvif Event", and coloring each ROI red/green from a live `TemperatureAlarm` ONVIF event). Went
+through `EnterPlanMode` first given the size (two repos, a brand-new SUNAPI endpoint with no prior
+schema anywhere in this codebase, a new ONVIF Event parser, a sixth `OnvifOverlay` surface, and a menu
+restructure) — worth recording what actually needed asking vs. what could be inferred from existing
+sibling patterns.
+
+**The one genuinely blocking unknown**: `/stw-cgi/eventsources.cgi?msubmenu=boxtemperaturedetection&action=view&Channel=<N>`'s
+real response shape had zero precedent anywhere in this codebase (unlike Temperature Difference/Early
+Fire Detection, which at least had `attributes.cgi`'s own `eventsources/boxtemperaturedetection/ROI.#...`
+capability-path naming as a partial hint that the device-side key is `ROI`, not the full runtime
+`action=view` shape). Asked the user directly rather than guessing — they provided a real capture:
+
+```json
+{ "BoxTemperatureDetection": [ { "Channel": 1, "Enable": true, "ROIs": [
+  { "ROI": 1, "AreaName": "A", "Coordinates": [{"x":98,"y":97},{"x":262,"y":203}],
+    "PolygonCoordinates": [{"x":98,"y":97},{"x":98,"y":203},{"x":262,"y":203},{"x":262,"y":97}], ... }
+] } ] }
+```
+
+Two things this capture settled that guessing would likely have gotten wrong: (1) the array key is
+plural `ROIs` (not `ROI`, which is instead the per-entry *index* field inside each ROI) — a name
+collision easy to mis-map without a real sample; (2) each ROI actually carries *two* redundant
+coordinate representations, a 2-point short form (`Coordinates`, opposite corners) and a 4-point full
+rectangle (`PolygonCoordinates`) — `PolygonCoordinates` was chosen as the one actually read, purely
+because its shape (`{x,y}[]`) is identical to `EarlyFireDetectionRule.coordinates`, letting
+`OnvifOverlay`'s existing bounding-box-of-polygon rendering (`renderEarlyFireDetectionRuleAt`'s
+min/max-of-mapped-points) be reused verbatim for the new ROI boxes with zero new geometry code.
+
+**Two decisions resolved by direct question, not inference**: (1) the live `Enable` flag (this
+endpoint's own runtime on/off, distinct from `attributes.cgi`'s *capability* flags) was asked whether
+it should gate only the new "Temperature" row or all three Temperature-related rows together — user
+chose "all three, jointly with each row's existing capability flag" (an AND, not a replacement), which
+is why `temperatureDetection`/`temperatureDifference`'s own pre-existing `attributes.cgi` gates are
+untouched and `temperatureRoiEnable` is layered on top via `applyTemperatureMenuState()`. (2) the menu
+restructure (fold "Temperature" into "Onvif Event") was asked flat-siblings vs. a nested "Temperature"
+sub-flyout inside "Onvif Event" — user chose flat siblings, which let this reuse the exact same
+`.onvif-overlay-row`/`.onvif-overlay-label` CSS every other row in that submenu already uses, no new
+CSS at all.
+
+**Channel-numbering convention, not asked, followed the established sibling pattern instead**:
+`getBoxTemperatureDetectionConfig(channel)` takes a 0-based `channel`, matching
+`getTemperatureDifferenceRules`/`getEarlyFireDetectionConfig` exactly — the one real sample given
+doesn't itself prove 0- vs. 1-based (it was captured with `Channel=1` in the URL and echoed `"Channel":
+1"` back, which is consistent with *either* convention depending on which physical channel was actually
+under test), but `device.ts`'s own comment on the sibling calls this "confirmed live" 0-based for the
+whole `eventsources.cgi` family already, so this wasn't worth a separate question.
+
+**Color semantics, a genuine three-state design, not a boolean**: an ROI whose `AreaName` has never
+appeared in a live `TemperatureAlarm` event yet renders neutral gray (`onvifEventColors.ts`'s own
+`DEFAULT_ONVIF_EVENT_COLOR`, `#94A3B8`) — deliberately distinct from green (`#22C55E`, "confirmed not
+alarming"), since the ROI catalog and the first live alarm event for a given area arrive
+independently (same "config vs. live reading can each show up first" gap `EarlyFireDetectionOverlayRule`'s
+own optional temperature fields already accept). `mergeTemperatureAlarmEvents()` always replaces,
+never deletes, on either `AlarmActive` value — unlike Temperature Difference's remove-on-inactive (now
+auto-expiry, see that entry above) shape, every known area must keep showing its last known color, not
+disappear the moment it stops alarming.
+
+**Confirmed bidirectional, same day, follow-up**: the open question above (whether `TemperatureAlarm`
+is genuinely bidirectional on real hardware, or one-shot-`true`-only like REQ-PLY-133's Temperature
+Difference `State`) was resolved almost immediately — the user provided a second real capture,
+`<tt:SimpleItem Name="AlarmActive" Value="false"/>`, confirming the same device really does send both
+states for the same area. `onvifMetadata.test.ts` gained a dedicated `TEMPERATURE_ALARM_INACTIVE_XML`
+real-capture constant (not a synthetic `"true"`→`"false"` string substitution, which the first version
+of this test used as a placeholder) and `docs/SRS.md`'s REQ-PLY-134 text was corrected from "not
+assumed one-shot, revisit if disproven" to "confirmed bidirectional." No code changes were needed —
+`mergeTemperatureAlarmEvents()`'s always-replace design already handled this correctly; only the test
+coverage and the documented confidence level needed updating. **How to apply**: when a codebase has a
+recent, salient precedent for a class of bug (here: REQ-PLY-133's one-shot-event surprise, written up
+in detail just hours earlier in this same file), it's tempting to preemptively design around it even
+without evidence — the better call, taken here, was to implement the spec as given, document the
+specific open risk clearly, and wait for either a real capture or a bug report to confirm which way it
+actually goes, rather than guessing defensively and adding complexity (blink/auto-expiry) that might
+not be needed at all.
+
+**Verified**: `npx tsc -b` (`src/player`, run under `~/.nvm/versions/node/v22.23.2/bin` — this
+environment's default `/usr/bin/node` is v12, too old for this repo's toolchain) clean; `npx vitest
+run` (37 tests across `onvifMetadata.test.ts`/`OnvifOverlay.test.ts`/`onvifEventColors.test.ts`) clean,
+including new tests using the user's exact real `TemperatureAlarm` capture and the new red/green/
+neutral-gray ROI coloring. `wisenet-camera-discovery`'s own `device.ts` change verified via `npm run
+build:shared-v2` (not `build:no-shared-v2` — that command explicitly does NOT typecheck
+`src/shared-v2/`, see that repo's own `CLAUDE.md`; caught this mid-task after the wrong command
+returned a misleadingly-clean exit code without ever compiling the changed file).
+
+**How to apply**: (1) a brand-new SUNAPI endpoint with zero prior schema anywhere in the codebase is
+worth asking for a real capture before writing the parser, even under time pressure to just ship
+something — a wrong field-name guess here (`ROI` vs `ROIs`, `Coordinates` vs `PolygonCoordinates`)
+would have shipped a silently-broken overlay, the same failure class this file has hit repeatedly for
+Temperature/EFD coordinate assumptions. (2) when a feature's gating logic could plausibly compose
+multiple ways (AND vs. OR vs. replace) across previously-independent flags, that's worth a direct
+question rather than picking the "obviously correct" one — "all three jointly" wasn't the only
+reasonable reading of "disable the Temperature group." (3) always confirm which build command actually
+typechecks the specific subtree just changed in a multi-target repo (`build:no-shared-v2` verifies
+`src/shared/`, `build:shared-v2` verifies `src/shared-v2/` — the names are easy to misread as opposites
+of what they actually gate) — a clean exit code from the wrong command proves nothing.
+
+## Motion Detection revision (REQ-PLY-136) — a capability gate and an ROI catalog arrived in a follow-up message, after REQ-PLY-131 had already shipped uncapability-gated with a whole-video border blink
+
+Added 2026-09-15, requested directly by the user in a separate follow-up message (not the same
+conversation turn as REQ-PLY-131's own original request) — worth recording because it reverses two of
+REQ-PLY-131's own explicit design decisions, both of which had been confirmed with the user via
+`AskUserQuestion` at the time:
+
+1. **Capability gating, reversed.** REQ-PLY-131's own `AskUserQuestion` round explicitly asked "apply
+   to every channel always, or gate on a capability flag?" and the user picked "every channel, always."
+   The follow-up message reversed this: `attributes.cgi`'s `<attribute name="VA.MotionDetection"
+   type="bool" value="True".../>` MUST now gate the row, mirroring `temperatureDetection`/
+   `earlyFireDetection`. **Takeaway**: an explicit design answer confirmed earlier in a session is not
+   permanent — a later, separate message can legitimately revise it; don't treat an
+   `AskUserQuestion`-confirmed decision as unchangeable just because it was asked with care the first
+   time. Re-verifying against `docs/SRS.md`'s existing text before assuming "no capability gate" was
+   still current avoided implementing against stale intent.
+2. **Whole-video border blink → per-ROI blink.** REQ-PLY-131 shipped a single border around the entire
+   video, blinking whenever any configured window was active — the only sensible design at the time,
+   since no ROI *shape* data existed yet (only a `Window` index, with no known correspondence to an
+   actual on-screen region). Once the user separately supplied a real `eventsources.cgi?
+   msubmenu=videoanalysis2` capture (ROI polygons, indexed 1-based `ROI` fields), blinking the specific
+   *matching* box became possible and was requested as an explicit replacement, with the old border
+   blink to be deleted outright — not layered alongside. `panelStyles.ONVIF_MOTION_DETECTION_STYLE`'s
+   `@keyframes` was kept (same `step-start`/1s shape), just re-targeted from a single `<div>`'s class to
+   a per-pooled-box `.active` class.
+3. **The `Window`↔`ROI` index correspondence was NOT guessable from the data alone.** ONVIF's `Window`
+   is confirmed 0-based (established when REQ-PLY-131 itself was built); `eventsources.cgi`'s own `ROI`
+   field is 1-based (`"ROI": 1`, `"ROI": 2`, ...). Both `roiIndex === windowIndex` (no offset) and
+   `roiIndex === windowIndex + 1` were plausible on the data given — asked directly via
+   `AskUserQuestion` rather than assuming the same `+1` convention already used for the *display label*
+   ("Motion Detection 1" for window 0) also applied to this completely independent index space; the
+   user confirmed `+1` is correct, but the two happening to share the same offset was not something to
+   infer from precedent alone — confirmed by the same explicit-question discipline REQ-PLY-131 already
+   modeled for building/capability-gating scope, applied here to a data-matching question instead.
+
+**How to apply**: when a follow-up request revises an earlier `AskUserQuestion`-confirmed decision in
+this same feature area, re-read the current `docs/SRS.md`/`docs/player/10-onvif-metadata-overlay.md`
+text for that requirement first (not just recall from earlier in the conversation) — a concurrent
+session may have already touched the same file, and the "REQ-PLY-129 already taken" near-miss earlier
+in this same feature's history (see the "Motion Detection (REQ-PLY-130/131)" entry above) shows why
+trusting a stale mental model of "the next free ID"/"what the code currently does" is risky once
+multiple sessions are active on the same repo.
+
+## Motion Detection ROI boxes drew the wrong shape/position for a real, non-axis-aligned ROI (REQ-PLY-137) — `border` cannot trace a `clip-path`'d element's own diagonal edges
+
+Added 2026-09-16, real bug reported directly by the user against a real device capture, with a
+screenshot showing the drawn box didn't line up with the actual zone. Every other polygon-shaped box
+this codebase draws (`earlyFireDetectionBoxPool`, `temperatureRoiBoxPool`, and REQ-PLY-136's own
+`motionDetectionRoiBoxPool` as originally shipped) uses the same simplification: compute the polygon's
+own axis-aligned bounding rectangle (min/max of the mapped `x`/`y` coordinates) and draw *that*
+rectangle, not the polygon's exact outline — documented in each case as an accepted approximation
+because every real sample seen *at the time* happened to already be axis-aligned. This report is the
+first real capture to disprove that assumption: a Motion Detection ROI (`eventsources.cgi?
+msubmenu=videoanalysis2`) can be a genuinely rotated quadrilateral (`{x:350,y:126}, {x:553,y:153},
+{x:537,y:446}, {x:90,y:478}` — confirmed via the user's own screenshot that the drawn box, `x:[90,553]
+y:[126,478]`, covered a visibly larger/differently-shaped area than the actual configured zone), and the
+device supports up to `MaxROI` = 8 points per region (`attributes.cgi`'s own `<attribute
+name="MaxROI" type="int" value="8".../>`) — nowhere near guaranteed to stay a simple rectangle as
+configurations get more complex.
+
+**Fix, and why a border doesn't work here**: the natural first instinct — keep the bordered-rectangle
+box, just also add `clip-path: polygon(...)` to it — doesn't produce a correct-looking outline. CSS
+`clip-path` clips *everything already painted* on the element (background **and** border alike) to the
+given path; it does not make the border's own paint *follow* that path. A `border` is painted along the
+element's literal rectangular edge, so clipping a rectangular border down to a smaller inscribed
+polygon just erases most of it, leaving disconnected fragments only where the rectangle's edge happens
+to touch the clip path (typically the extreme-point corners) — not a continuous outline of the
+polygon's actual diagonal edges. The only way to get a border-like effect that traces an arbitrary
+polygon with plain `<div>`s (no SVG, this codebase's own established rendering-surface convention) is
+either two nested inward-offset clip-paths (real per-edge polygon-offset math, non-trivial for
+non-convex shapes) or an SVG `<polygon>` with a real `stroke`. Given the immediate need was "draw the
+zone in the right place/shape," not "draw a crisp outline," the fix instead makes the box a **filled**
+shape: `background-color` (translucent, so anything underneath — like an active `<video>` frame — stays
+visible), `clip-path` traces the exact polygon (points normalized to percentages of the box's own
+bounding rect, since `clip-path`'s `polygon()` coordinates are relative to the element's own border box,
+not the page), and the existing blink animation was changed to vary `background-color` instead of
+`border-color` for the identical reason a static border wouldn't have worked.
+
+**How to apply**: before drawing *any* new polygon-shaped ONVIF/SUNAPI region as a plain bordered
+`<div>` box (the pattern `earlyFireDetectionBoxPool`/`temperatureRoiBoxPool` still use, unmodified,
+since no real capture has yet disproven their own axis-aligned assumption) — check whether the real
+device data can actually be non-rectangular before assuming a bounding-box approximation is good enough
+to ship; a capability flag like `MaxROI`/`MaxBoxTemperatureDetectionArea` naming an upper bound on
+polygon complexity is a strong hint the shape isn't guaranteed to stay simple. If a border is genuinely
+required (not just a filled region), reach for an SVG `stroke` rather than trying to make CSS `border` +
+`clip-path` cooperate — they don't.
+
+## `attributes.cgi`'s `ROIType` (REQ-PLY-138) — a same-day follow-up to REQ-PLY-137, and the AttributeService.ts cross-reference trick paid off again
+
+Added 2026-09-16, requested directly by the user immediately after REQ-PLY-137 shipped, with the exact
+`attributes.cgi` attribute given (`<attribute name="ROIType" type="enum" value="Polygon"
+accesslevel="admin"/>`). The user's own framing was important: `MaxROI = 8` (REQ-PLY-137's own
+motivation) is the max *point count*, but that only applies when `ROIType` is `"Polygon"` — a device
+reporting `"Rectangle"` instead sends exactly **two** `Coordinates` points, `[topLeft, bottomRight]`, not
+an arbitrary polygon at all.
+
+**A real correctness trap this narrowly avoided**: REQ-PLY-137's own `clip-path`-of-all-points logic,
+if applied unconditionally to a Rectangle-mode ROI's 2-point `Coordinates`, would build
+`clip-path: polygon(x1% y1%, x2% y2%)` — CSS `polygon()` requires >= 3 points to be a valid basic shape.
+Browsers differ in what they do with an invalid value assigned via `.style.clipPath = ...`: the
+assignment is typically silently ignored (the property keeps whatever value it already had — `none` for
+a freshly-created pooled box, which happens to look *correct* by accident for a rectangle, since
+`clip-path: none` just means "don't clip," so the box's own bounding rect paints in full). Relying on
+that accidental correctness would have been fragile — not a guaranteed cross-browser behavior, and
+exactly the kind of thing that "worked when I tested it" without actually being right. Fixed properly:
+`renderMotionDetectionRoiAt()` now explicitly clears `clip-path` (sets it to `''`) whenever
+`roiType !== 'Polygon'` OR fewer than 3 points are given, rather than ever attempting an invalid
+`polygon()` value and hoping the browser's fallback behavior matches what's wanted.
+
+**Cross-referencing `AttributeService.ts` for the exact XPath paid off a second time.** Same trick as
+REQ-PLY-136's own `VA.MotionDetection` lookup: rather than guess where `ROIType`/`MaxROI` live in
+`attributes.cgi`'s XML tree, `grep`-ing this player library's own `AttributeService.ts` (a separate,
+more complete attributes.cgi parser in this repo, not otherwise wired into the player element's own
+capability detection — see that file's own header note) turned up
+`mAttributes.ROIType = xmlParser.parseAttributeSection(response.data, 'Eventsource/Support/ROIType')`
+and `mAttributes.MaxROI = xmlParser.parseAttributeSection(response.data, 'Eventsource/Limit/MaxROI')`
+verbatim — both **device-wide** (`parseAttributeSection`, no `Channel[]` indexing), unlike every other
+`Eventsource/Support/<Flag>` capability this feature area reads (`VA.MotionDetection`/
+`BoxTemperatureDetection`/`TemperatureDifference`/`EarlyFireDetection`, all per-channel via
+`parseAttributeSectionByChannel`). **How to apply**: whenever a new `attributes.cgi` flag is requested
+by name only (no full XML capture given), check `AttributeService.ts` first before guessing a group/
+category path or assuming a flag is per-channel just because its siblings in the same feature area are —
+this file has already ported the *entire* legacy attribute tree once, and it's the single fastest way to
+confirm both the real XPath and whether a given flag is scoped per-channel or device-wide.
+
+## REQ-PLY-139: two real bugs in the same feature, caught within hours of shipping — an active-only assumption on `tt:Key`, and CSS `clip-path`'s "clips what's painted, doesn't create new paint" limit finally being exploited correctly
+
+Added 2026-09-16, both reported directly by the user against real device data almost immediately after
+REQ-PLY-136/137/138 shipped. Two independent lessons worth keeping:
+
+**1. An "always present" assumption held for every capture seen, until the *inactive* case arrived.**
+Every Motion Detection capture used to design/test REQ-PLY-131 and REQ-PLY-136 had `tt:Key/
+tt:SimpleItemDescription Name="Window"` present — the parser's own `!Number.isFinite(windowIndex) →
+continue` guard was written against that assumption and never had a reason to be questioned. The real
+device's own *inactive*-condition event (`Motion="0"`/`State="false"`) turns out to omit `tt:Key`
+entirely, on both topic shapes — the guard silently dropped every one of these events, so a window that
+turned off client-side (label, ROI blink) never actually got cleared; it just stayed on until something
+else happened to touch the same `Map` key. This shipped invisibly because REQ-PLY-136/137/138's own
+manual verification apparently only exercised the *active* path (a window turning on) — the "stuck
+forever" symptom only shows up once you specifically watch a window turn back off, which is easy to
+skip in a quick check. **How to apply**: for any event-driven on/off state, explicitly test the *off*
+transition with real data before calling a feature done, not just the *on* transition — an "always
+present" field assumption is exactly the kind of thing that holds for N captures and breaks on the
+N+1th precisely because nobody happened to capture the other branch first.
+
+**2. `clip-path` genuinely cannot create a "hollow" shape by itself with a single simple-polygon
+value — `evenodd`'s multi-subpath form is the actual tool for that, not a background/border trick.**
+REQ-PLY-137/138 filled the *entire* `clip-path`'d region because "just clip a polygon and give it a
+`background-color`" is the obvious, simplest thing that draws the *correct shape* — it wasn't wrong
+about the shape, only about "filled" vs. "hollow" not being a choice `polygon()` alone offers (a single
+polygon has no interior/exterior distinction to work with; every clipped-in pixel paints, full stop).
+The fix that actually works generalizes the *same* CSS Shapes primitive already reached for: `clip-path:
+path(evenodd, "M <outer path> Z M <inner path> Z")` — two closed subpaths in one value, `evenodd` fill
+rule making a point painted only when it's inside an *odd* number of the subpaths (inside outer alone:
+1, painted; inside both outer and inner: 2, not painted — the hole). This needed no new API, no SVG
+element, no second overlapping DOM element with careful z-index/blend-mode tricks — just the second,
+less-commonly-reached-for argument form of a CSS function already in use. **How to apply**: when a
+`clip-path`-based shape needs a "ring"/"hole" rather than a solid fill, reach for `path(evenodd, "...")`
+with two subpaths before reaching for a border (doesn't work, see REQ-PLY-137's own entry above), a
+second stacked element (doesn't work either — a transparent element on top does not hide what's
+*underneath* it, it only fails to add its own paint), or SVG.
+
+## REQ-PLY-140 — object label rendered off-screen when its anchor sits at the very top of the frame
+
+Reported directly by the user with a real device capture: a near-full-frame Fire detection
+(`BoundingBox left="0.0" top="0.0" right="2047.0" bottom="1535.0"` on a 2048x1536 frame, classified via
+the standard `tt:Type`/`StringLikelihood` field, REQ-PLY-128) drew its bounding box correctly but the
+label (Object Id + Type + Likelihood, `#0 Fire 55%`) never appeared at all — not clipped-looking, just
+absent.
+
+**Root cause**: `renderObject()`'s label has always used `transform: translateY(-100%)`
+(`onvif-overlay-label`, set once in `resizePool()` alongside its other static per-node styling) to sit
+*above* its anchor point (the bounding box's own top edge, `labelY = y`, or the mapped
+`CenterOfGravity` when no bounding box exists). `translateY(-100%)` shifts the element up by its own
+full rendered height — so a label anchored at `labelY = 0` (this capture's exact case: `top="0.0"`
+maps to `y=0` when the container isn't letterboxed vertically) renders entirely above `y=0`, i.e.
+completely outside `onvif-overlay`'s own `inset:0` box. Not literally deleted or hidden — just
+positioned somewhere the container's own bounds (and, in practice, the actual video element sitting
+above it in the page) never expose to the viewer.
+
+**Fix**: moved `transform` off `resizePool()`'s static `cssText` (every other property there — position,
+color, font, padding, pointer-events — still doesn't need to vary per render, so those stayed) and into
+`renderObject()`, recomputed on every call: `labelY < LABEL_MIN_TOP_MARGIN_PX` (`24`, a fixed estimate
+of the label's own rendered height, not measured via the DOM — this class already avoids synchronous
+layout reads elsewhere for performance reasons, see the `ResizeObserver` entry in this file for
+`renderOnvifOverlay()`) flips to `translateY(0)` (label sits flush against/just below the anchor
+instead of above it); otherwise the original `translateY(-100%)` is kept. Applies uniformly to both the
+`boundingBox` and `centerOfGravity` anchor paths, since either can land at the very top of the frame.
+
+**Why a fixed margin, not a measured one**: `getBoundingClientRect()`/`offsetHeight` on the label right
+before deciding its own `transform` would work, but forces a synchronous layout read on every single
+metadata frame — exactly the "layout thrashing" this class's `onvifContainerSize`
+`ResizeObserver` already exists to avoid for container-size reads. `24px` comfortably covers this
+label's actual rendered height (`font-size:12px`, `padding:2px 4px`, default line-height) across every
+real `labelText` seen so far (`"#<id> <Type> <NN>%"`, one line, never wraps given `white-space:nowrap`)
+without ever needing to measure it.
+
+**Not fixed (scoped out, not overlooked)**: the analogous *horizontal* case — a long label whose anchor
+sits near the container's right edge could still render its own auto-sized width past the visible
+right boundary. Not reported, and the user's own capture (`labelX = 0`, left edge) doesn't exercise it.
+The other four label-bearing pools in this file (`maxTemperatureLabelPool`/`minTemperatureLabelPool`,
+`earlyFireDetectionLabelPool`, `temperatureRoiLabelPool`) share the exact same "static `translateY`
+in the resize/create method, never revisited per render" shape and are subject to the identical
+top-edge-overflow risk — left as-is since none were reported and REQ-PLY-140 was scoped to the one
+concrete report.
+
+**Verified**: `npx tsc -b` clean; `npx vitest run` (48 tests, up from 37) clean — new
+`onvifMetadata.test.ts` regression test locks in this exact second real capture (reconfirming REQ-PLY-112's
+Transformation finding generalizes to a different `BoundingBox` on the same 2048x1536 camera:
+`CenterOfGravity` again exactly the midpoint, same pixel-to-normalized `Translate`/`Scale` values); new
+`OnvifOverlay.test.ts` tests assert the flip at `top=0` (`translateY(0)`) and the unchanged
+above-placement (`translateY(-100%)`) for a box with real clearance above it.
+
+**How to apply**: (1) a "sits above its anchor" UI convention (tooltip, label, popover) that's fine for
+every synthetic test fixture can still break the instant a real anchor lands at an edge of its own
+container — this is the same class of bug as a dropdown that opens off the bottom of the viewport, just
+inside a fixed-size video overlay instead of the browser window; worth a deliberate edge-of-container
+check whenever a positioned element is anchored to data-driven coordinates rather than a fixed UI
+position. (2) when only one specific instance of a repeated pattern (here: one of five near-identical
+label pools) is reported broken, fixing just that one and explicitly noting the others share the same
+latent risk (rather than either ignoring the risk entirely or preemptively fixing all five untested) is
+the right amount of scope — matches this file's own established practice from REQ-PLY-125's
+"Onvif Event" switch-reset fix not immediately generalizing to every sibling switch either.
+
+## REQ-PLY-141 — "Fire Detection" bottom-label row: a genuine ONVIF-topic-name collision with the pre-existing "Early Fire Detection" feature, resolved by direct question
+
+Requested directly by the user with two real device captures as proof (`RuleName="F"`/`"G"`, both
+`State="false"`, same `UtcTime` batch): a live `tns1:RuleEngine/Detection/EarlyFireDetection` ONVIF
+Event that reports per-rule active/inactive state, to be shown as `"Fire Detection <RuleName>"` labels
+at the bottom of the video, "Motion Detection처럼" (like Motion Detection) — added on `State="true"`,
+removed on `State="false"`.
+
+**The one real ambiguity, resolved by `AskUserQuestion` before writing any code**: this ONVIF topic's
+own name (`EarlyFireDetection`) is identical to this codebase's *pre-existing*, unrelated "Early Fire
+Detection" feature (REQ-PLY-121/124) — a `SunapiManager`-polled rule catalog rendered as
+coordinate-mapped boxes, a completely different data source and mechanism. Two readings were both
+plausible: (a) this live event is meant to *supplement* that existing feature (same domain, so gate
+the new label under the existing "Early Fire Detection" Show/Hide switch), or (b) it's a genuinely
+independent capability that happens to share a topic name, deserving its own standalone row (matching
+the literal "Motion Detection처럼" instruction, which describes an *independent*, uncapability-gated
+row). Asked directly rather than guessing either way — the user confirmed (b), a brand-new row.
+Choosing wrong here would have either cluttered the menu with an unwanted extra row, or silently
+coupled two features the user considers separate.
+
+**Naming resolution once (b) was confirmed**: kept the ONVIF topic's own name on the *parser*
+(`OnvifEarlyFireDetectionEvent`, `parseOnvifEarlyFireDetectionEvents(FromValue)` in `onvifMetadata.ts`
+— naming the wire shape after what it actually is), but named every *UI-facing* piece "Fire Detection"
+(the row label, `fireDetectionRowElement`/`fireDetectionSwitch`/`onvifActiveFireDetectionRuleNames` in
+`RTSPOverWebSocket.ts`, `fireDetectionContainer`/`fireDetectionLabelPool`/`setFireDetectionVisible()`
+in `OnvifOverlay.ts`) — deliberately distinct from the pre-existing `earlyFireDetection*` identifiers,
+so a reader grepping either prefix lands on exactly one feature, not both. Documented as a "Naming
+note" directly on `OnvifEarlyFireDetectionEvent`'s own doc comment, the single place someone
+encountering the topic-name overlap for the first time is most likely to look.
+
+**One more small, deliberate divergence from Motion Detection's *current* behavior**: Motion Detection
+(REQ-PLY-131) has, since it first shipped, grown `attributes.cgi` capability gating
+(`_motionDetection`) on its own row — a later addition this session didn't originally have. The user's
+own answer, when asked, explicitly said "no capability gating" (an option this session itself
+proposed, based on Motion Detection's *original* always-shown design) — so Fire Detection intentionally
+does NOT pick up Motion Detection's newer capability-gating behavior, even though "Motion Detection과
+같이" was the user's own stated goal. Noted explicitly in `applyOnvifEventMenuStructure()`'s own
+comment so a future reader doesn't "fix" this row to match Motion Detection's current gated behavior,
+assuming the two were supposed to be identical rather than deliberately diverging on this one point.
+
+**Verified**: `npx tsc -b` clean; `npx vitest run` (58 tests, up from 48) clean — new `onvifMetadata.test.ts`
+tests lock in both real captures (`RuleName="F"`/`"G"`, `State="false"`) plus a synthesized
+`State="true"` case; new `OnvifOverlay.test.ts` tests cover alphabetical label ordering, the
+independent Show/Hide toggle, immediate removal on a rule going inactive, and pool-clearing when no
+rule is active.
+
+**How to apply**: when a live ONVIF event's own topic name happens to collide with an existing,
+unrelated feature's name in this codebase, that's worth surfacing as an explicit question rather than
+assuming either "obviously the same feature" or "obviously different" — the wire-level name and the
+product-level feature identity aren't the same thing, and this codebase has now hit this exact
+collision once for real (temperature difference vs. box temperature detection each having their own
+independent `RuleName`/`AreaName` namespace was a related, earlier instance of the same lesson, see
+the FR-8.9 writeup in `wisenet-camera-discovery`'s own `MEMORY.md`).
+
+## REQ-PLY-142 — "Digital Input"/"Relay"/"Audio Detection" rows, found by the user asking a verification question first, not a feature request
+
+The user didn't start by asking for these three features. They asked a verification question:
+pasted a real batched initial-connect `onmeta` dump (one `tt:Event` containing *six*
+`wsnt:NotificationMessage`s -- Digital Input, Motion Detection x2 [both topic shapes, same window],
+Audio Detection, Early Fire Detection, Relay) and asked "is all of this actually being parsed and
+displayed?" Answering that honestly required checking each of the six topics individually against
+every parser that existed at the time -- three (Motion Detection x2, Early Fire Detection) were
+handled; three (Digital Input, Audio Detection, Relay) had no parser at all and were silently
+dropped, not an error, just an unbuilt feature. Reported this precisely (a table of all six, which
+matched what) rather than a vague "mostly working" -- the follow-up request ("add parsing and
+display for those") only came after the user had the accurate picture.
+
+**Confirmed while investigating, not assumed**: the *existing* multi-topic-in-one-batch handling was
+already correct -- every parser in this file walks `toArray(event['wsnt:NotificationMessage'])` (the
+*entire* array, not just the first match) and filters by its own topic suffix, and
+`onRTSPOverWebSocketMeta()`'s `else` branch (once the `tt:VideoAnalytics` frame parse comes back
+`null`) tries all five (now eight) parsers unconditionally against the same batch. So the real gap
+was coverage (3 of 6 topics unimplemented), not a structural bug in the batching logic itself -- worth
+distinguishing the two before assuming which one a "not everything is displaying" report actually is.
+
+**Implementation, once scope was confirmed by another direct question** (three independent rows vs.
+one combined row -- the user chose three, matching REQ-PLY-141's own precedent): three parsers, three
+`Map<string, true>` accumulators + `merge*Events()` methods, three `OnvifOverlay` containers --
+mechanically identical to REQ-PLY-141's "Fire Detection", copy-pasted with a different key field and
+label format each time (see `docs/DESIGN.md`'s own note on this being zero new algorithm). Two small
+wire-format gotchas worth remembering for the *next* new ONVIF Event type added this way: (1) Relay's
+`LogicalState` is `"active"`/`"inactive"` (the real ONVIF `RelayLogicalState` enum), not this file's
+otherwise-universal `"true"`/`"false"` convention -- `findSimpleItemValue()`'s return value still has
+to be compared against the right string per event type, not assumed uniform; (2) Audio Detection's
+`tt:Data` carries two boolean-looking fields (`Audio` and `State`) that happened to agree (both
+`"false"`) in the one capture given, so which is authoritative is genuinely unverified -- picked
+`State` for consistency with every other event's own canonical field name, documented as an assumption
+rather than silently guessed.
+
+**Verified**: `npx tsc -b` clean; `npx vitest run` (82 tests, up from 58) clean -- including a
+dedicated regression test built from the user's *original, full six-notification batched XML*
+(not just per-topic extracts), asserting each parser extracts exactly its own matching event(s) out of
+the same shared batch, which is the literal scenario the user's original question was about.
+
+**How to apply**: when a user's message is a verification question ("is X happening?") rather than a
+request, answer the question precisely first (with the actual current behavior, itemized) before
+assuming they want the gap filled -- (1) it's possible they only wanted to know, (2) even when they do
+want it built next (as happened here), the itemized answer is what lets them scope the follow-up
+request precisely ("all three" vs. "just the ones I actually care about") instead of you guessing.
+
+## REQ-PLY-143 — Digital Input/Relay: a second topic form and a second Relay wire shape, both surfaced by the user describing (not just capturing) the pattern
+
+Immediately after REQ-PLY-142 shipped, the user described (in words, not just a paste) that
+`tns1:Device/Trigger/DigitalInput`/`tns1:Device/Trigger/Relay` (no embedded `tns1:` before `Trigger`)
+also arrive on real hardware, alongside the longer forms REQ-PLY-142's own real captures had already
+locked in -- and that Relay can carry the same `Index`/`AlarmOutID`/`Level` shape Digital Input uses,
+not just `RelayToken`/`LogicalState`. Two things were genuinely ambiguous from that description alone
+(asked via `AskUserQuestion` before touching code): (1) whether the display model should change --
+the phrase "Alarm Index On/Off를 화면에 표시해줘" could plausibly mean either "keep the existing
+show-only-while-active convention" or "always show a persistent status label with explicit On/Off
+text, closer to a physical I/O panel" -- confirmed as the former (no display change at all); (2)
+whether the new `Index`/`AlarmOutID`/`Level` Relay shape *replaces* or *adds to* the already-real,
+already-tested `RelayToken`/`LogicalState` shape -- confirmed as "supports both."
+
+**Implementation was purely additive, no existing behavior changed**: both topic-suffix constants
+gained a second `endsWith()` check (`DEVICE_TRIGGER_DIGITAL_INPUT_SHORT_TOPIC_SUFFIX`/
+`DEVICE_TRIGGER_RELAY_SHORT_TOPIC_SUFFIX`), and `parseOnvifRelayEventsFromValue()` tries
+`RelayToken`/`LogicalState` first, falling back to `Index`/`AlarmOutID`/`Level` only when the first
+pair isn't both present -- `OnvifRelayEvent.relayToken` is the normalized result either way (raw
+`RelayToken` or the `AlarmOutID` string), so `RTSPOverWebSocket`/`OnvifOverlay` needed zero changes
+downstream of the parser.
+
+**Confirmed with three more real captures in quick succession, same session**: Relay-1 going active
+(`LogicalState="active"`, `2026-09-16T11:52:13.566Z`) and back to inactive
+(`LogicalState="inactive"`, `2026-09-16T11:53:50.871Z`, `PropertyOperation="Changed"` this time, not
+`"Initialized"` -- `PropertyOperation` isn't parsed/used anywhere in this file, so the difference is
+cosmetic) -- a real on/off cycle on Shape 1, not just the two ends independently. Both land exactly on
+the already-implemented, already-tested code path (no new code needed for either -- the `"active"`
+capture just replaced an earlier synthetic string-substitution test with a second real-capture
+constant, `RELAY_ACTIVE_XML`, per this file's own established preference for real captures over
+synthetic mutations wherever one is actually available).
+
+**Verified**: `npx tsc -b` clean; `npx vitest run` (85 tests, up from 82) clean -- new tests lock in
+both the short topic form (Digital Input and Relay) and the `AlarmOutID`/`Level` Relay shape, plus the
+second real `LogicalState="active"` capture.
+
+**How to apply**: a user describing a wire-format variant in prose ("also arrives without the tns1:
+prefix", "AlarmOutID instead of AlarmInID") is handing over real information, not asking you to guess
+-- implement it as stated rather than waiting for a literal XML paste of that exact variant, but still
+ask before conflating it with a UI/behavior change that wasn't actually part of the description (the
+"Alarm Index On/Off" phrase here really was just describing the existing show/hide convention, not a
+persistent-status-panel redesign -- confirmed, not assumed).
+
+## REQ-PLY-144: re-fetch on re-show, layered on top of the existing eager fetch rather than replacing it
+
+Added 2026-09-16, requested directly by the user right after REQ-PLY-136-139 shipped. The ask was
+narrow and specific: re-fetch the Motion Detection ROI catalog when the "Motion Detection" switch is
+turned back on. Two small decisions worth recording since neither was explicitly stated:
+
+1. **Dispatch on both On and Off, not just On.** `earlyfiredetectionshow` already established the
+   precedent (dispatch `{channel, visible}` unconditionally, let the consuming page decide what to do
+   per value) — followed it here too, even though the user's own request only mentioned the On case,
+   since a symmetric event is more useful for the consuming page (e.g. a future "stop something on
+   Hide" need doesn't require touching the player element again) and costs nothing extra to fire.
+2. **Kept the pre-existing eager connect-time fetch, didn't replace it with the new toggle-triggered
+   one.** The eager fetch's whole value is that a user who opens the ROI overlay for the very first time
+   sees data immediately (already resolved by the time they toggle) rather than waiting on a fresh
+   round-trip. Removing it in favor of only fetching on toggle would have made every single toggle,
+   including the first, pay that latency — worse UX for no benefit, and not something the user asked
+   for. The two fetches are independent and redundant on the very first toggle (harmless — the second
+   `getMotionDetectionConfig()` call just overwrites the same data), which is an acceptable trade
+   against fixing genuinely stale data on every subsequent toggle.
+
+**How to apply**: when asked to add a new trigger for something that's already fetched some other way,
+default to *adding* the new trigger alongside the existing one rather than replacing it, unless the
+existing one is demonstrably wrong or redundant on its own — removing working behavior nobody asked to
+remove is a bigger risk than one extra (harmless) network call.
+
+## REQ-PLY-145: five independent bottom-label rows overlapping — merged into one shared row
+
+Added 2026-09-16, real bug reported directly by the user with a screenshot: "Motion Dete[ction]
+Digital Input 1 ... n Detection 6" — garbled, overlapping text at the bottom of the video. Followed up
+with "Relay 도 마찬가지 입ㄴ다" (Relay has the same issue) once asked to confirm scope.
+
+**Root cause**: Motion Detection (REQ-PLY-131), Fire Detection (REQ-PLY-141), and Digital Input/
+Relay/Audio Detection (REQ-PLY-142/143) were each added independently, in separate sessions/requests,
+as straight structural copies of the previous one — each with its own container, its own label pool,
+its own `computeRenderedRect()`-based bottom-anchor positioning math
+(`rendered.offsetY + renderedHeight - 8` + `transform: translateY(-100%)`). In isolation each one was
+correct: the math for "anchor a row to the bottom of the rendered video rect" is not wrong. The defect
+only appears once more than one type is active at the same time — all five wrappers land on the exact
+same screen rectangle, and since none of them know about the others, they render fully on top of each
+other. None of my own tests ever caught this, because every existing test (and every manual check made
+while building each feature) only ever exercised one type visible at a time — the regression only
+became visible once the user tried a real device sending multiple simultaneous event types.
+
+**Fix**: architectural merge, not a positioning tweak. Deleted `fireDetectionContainer`/
+`digitalInputContainer`/`relayContainer`/`audioDetectionContainer` entirely, and
+`motionDetectionLabelsWrapper`/`motionDetectionLabelPool` out of `motionDetectionContainer` (which
+stays, for its ROI box pool — REQ-PLY-136/137/138 are unaffected). Replaced all five with one shared
+`bottomEventLabelsContainer`/`bottomEventLabelsWrapper`/`bottomEventLabelPool`, laid out with ordinary
+`display:flex;flex-wrap:wrap` flow instead of independently-computed absolute positions — flow layout
+is what actually prevents overlap when the combined label count varies from render to render.
+`renderBottomEventLabels()` (replacing five separate `renderX()` methods) builds one ordered
+`labels: string[]` per render from all five data sources, each section gated by that type's own
+`xVisible` flag — a flag no longer drives a container's `hidden`, only whether its own labels are
+folded into the one combined list. This has a real knock-on consequence: since inclusion is now
+decided *inside* `render()`, a flag flip alone no longer has any visible effect until the next
+`render()` call actually runs — so `RTSPOverWebSocket`'s five switches' `onChange` handlers, previously
+`if (value) { this.renderOnvifOverlay(); }` (a render was only needed when turning something on, since
+turning off just relied on the dedicated container going `hidden`), all became unconditional, and
+`stop()` gained one extra `renderOnvifOverlay()` call after zeroing all five flags — otherwise a switch
+just turned off would leave its own stale labels on screen indefinitely, until some unrelated live
+event happened to trigger the next render.
+
+**Test rewrite, not just a class-name swap**: `OnvifOverlay.test.ts`'s old per-type tests called
+`overlay.render({fireDetectionRuleNames: [...]})` etc. directly, with no corresponding
+`setXVisible(true)` call, because the old `renderFireDetectionRuleNames()` never checked
+`fireDetectionVisible` at all — only the container's own `hidden` (driven separately by
+`setXVisible()`) controlled whether already-rendered content was shown. The new
+`renderBottomEventLabels()` *does* check each `xVisible` flag before including that type's data,
+which is required for a shared row (otherwise there's no way to hide just one type's labels while
+keeping others visible) — so every migrated test now calls `setXVisible(true)` before rendering data,
+and a new dedicated test asserts the actual regression: all five types visible at once produce five
+distinct, correctly-ordered labels as children of the *one* shared wrapper, none of them
+`position:absolute` individually.
+
+**Verified**: `npx tsc -b` clean (both `OnvifOverlay.ts` and `RTSPOverWebSocket.ts`); `npx vitest run`
+— 85 tests pass (`onvifMetadata.test.ts`, `OnvifOverlay.test.ts`, `onvifEventColors.test.ts`).
+
+**How to apply**: when adding "yet another absolutely-positioned overlay row" to a class that already
+has several similar rows anchored to the same reference point (here, the rendered video rect's bottom
+edge), check up front whether it needs to coexist with the existing rows — correctness in isolation is
+not the same as correctness when multiple similar surfaces are simultaneously active. A shared,
+ordinary-flow container (flex/grid) that all such rows fold into is usually the right shape from the
+start; retrofitting it after the fact (as done here) means deleting N-1 near-duplicate
+containers/pools/methods and rewriting every test that assumed one container per type.
+
+## REQ-PLY-146: "modern" ROI restyle — `filter: drop-shadow` glows a `clip-path`'d shape, `box-shadow` doesn't
+
+Added 2026-09-17, requested directly by the user: "Motion Detection의 Roi 영역 테두리가 모던하지
+못합니다" (the Motion Detection ROI border doesn't look modern). Purely a visual pass on top of
+REQ-PLY-139's already-correct hollow-outline rendering (a real `border` for `'Rectangle'`, the evenodd
+multi-subpath `clip-path` ring for `'Polygon'`) — no rendering-technique or data-model change.
+
+**What changed**, all in `OnvifOverlay.ts` (the `MOTION_DETECTION_ROI_BORDER_WIDTH_PX` constant, the
+pooled label's static `cssText`, and a new `label.classList.toggle('active', active)` call) and
+`panelStyles.ts` (`ONVIF_MOTION_DETECTION_STYLE`):
+- Border width `4px` → `2px` (thinner reads as more modern; kept in sync by hand across both files,
+  same REQ-PLY-139 convention).
+- `.onvif-motion-detection-roi-rect` gained `border-radius`, which has no equivalent for
+  `.onvif-motion-detection-roi-ring` — that shape's corners are the real polygon's own vertex angles,
+  not a generic rounded-rect corner a CSS property could round.
+- Flat gray/red replaced with a cyan/red accent pair, and — the one genuinely non-obvious piece —
+  **the glow effect had to use a different CSS property per mode**: `box-shadow` for the plain-bordered
+  `-rect` (an ordinary unclipped box, `box-shadow` works exactly as expected), but `filter:
+  drop-shadow(...)` for the `-ring` (which IS `clip-path`'d). `box-shadow` is computed against the
+  element's full border box *before* `clip-path` is applied — pairing it with a `clip-path`'d ring
+  would glow around the element's whole invisible rectangular bounding box, not around the visible ring
+  shape itself, producing a rectangular halo floating around a polygon. `filter` (all `filter`
+  functions, not just `drop-shadow`) is applied *after* `clip-path` in the CSS painting order, so
+  `drop-shadow` correctly traces only the shape that's actually visible. Same category of "clip-path
+  interacts with paint order in a specific direction" lesson as REQ-PLY-137's original
+  "`border` can't trace a `clip-path`'d shape's edges" finding — worth checking on any future property
+  paired with `clip-path`, not just these two.
+- Both blink `@keyframes` switched from a hard two-stop `step-start` flicker to a continuous
+  `ease-in-out` cycle, animating color and glow intensity together — reads as a smooth "breathing"
+  pulse instead of an on/off flash.
+- The pooled ROI label became a rounded/translucent-dark pill with a small `::before` status dot,
+  which needed the label element itself to start receiving the `.active` class in
+  `renderMotionDetectionRoiAt()` — previously only the box got it, since nothing on the label depended
+  on active/inactive state before this change.
+
+**Verified**: `npx tsc -b` clean; `npx vitest run` — 82 tests pass across `onvifMetadata.test.ts`/
+`OnvifOverlay.test.ts`; `npm run build:player` succeeds.
+
+**How to apply**: when adding a glow/shadow effect to an element that has (or might later gain) a
+`clip-path`, reach for `filter: drop-shadow()`, not `box-shadow` — `box-shadow` silently "works" (no
+error, renders *something*) but traces the wrong shape the moment `clip-path` is non-trivial, which is
+easy to miss in a quick visual check against a simple/near-rectangular test shape and only becomes
+obviously wrong against a real skewed polygon.
+
+## REQ-PLY-147: Motion Detection ROI label pushed outside the video when the ROI sits near the top of the frame — the exact same class of bug as REQ-PLY-140, just on a second, independent label
+
+Added 2026-09-17, real bug reported directly by the user: "ROI # 의 ROI box 의 좌측 상단에 위치하여
+ROI 의 위치가 영상의 좌측 상단에 존재하면 영상 안쪽에 표시되지 않습니다" (the "ROI N" label sits at the
+box's top-left corner, so when the ROI itself is near the top-left of the video, it doesn't display
+inside the video).
+
+**Root cause**: `resizeMotionDetectionRoiPool()` sets the label's `transform: translateY(-100%)` once,
+as a static property in its creation-time `cssText` — never touched again after that. `translateY(-100%)`
+sits the label just *above* its own `top`/`left` anchor point (the box's top-left corner), which is
+correct when there's room above, but when the box's own `minY` (from `renderMotionDetectionRoiAt()`'s
+polygon-bounding-rect computation) is at or near 0 — an ROI configured near the very top of the video —
+"above" pushes the label's own rendered box past the overlay container's own top edge, entirely outside
+the visible video. Exactly REQ-PLY-140's finding (`docs/player/10-onvif-metadata-overlay.md`'s own
+entry), just never applied to this second, independently-added label — `renderMotionDetectionRoiAt()`
+was written (REQ-PLY-136) well after `renderObject()`'s own REQ-PLY-140 fix existed elsewhere in the
+same file, and nothing forced a re-check of every other absolutely-positioned label against the same
+class of edge case when a new one was added.
+
+**Fix**: `renderMotionDetectionRoiAt()` now sets `label.style.transform` dynamically on every render,
+reusing the *exact* same constant and condition `renderObject()` already established:
+`minY < LABEL_MIN_TOP_MARGIN_PX ? 'translateY(0)' : 'translateY(-100%)'`. No left-edge equivalent is
+needed — the label is anchored by its own left edge at `minX` and only ever grows rightward (no
+transform on the X axis at all), so it can never extend past the box's own left edge regardless of how
+close to the video's left edge the box itself sits; the user's report only actually described the
+vertical clipping (the "top-left" phrasing referred to the label's anchor point, not a left-edge
+overflow).
+
+**Verified**: `npx tsc -b` clean; `npx vitest run` — 84 tests pass (`onvifMetadata.test.ts`,
+`OnvifOverlay.test.ts`); `npm run build:player` succeeds.
+
+**How to apply**: when a codebase already has a documented fix for "an absolutely-positioned label can
+render outside its container when its anchor point is near an edge" (REQ-PLY-140 here), check every
+*other* similarly-anchored label in the same file against the same condition when it's reported broken
+elsewhere — this bug was the identical root cause and identical fix shape as an existing, already-fixed
+case in the same class (`OnvifOverlay`), just never propagated to a label added afterward. A shared
+helper (e.g. `flipTransformNearTopEdge(minY): string`) would have made this propagate automatically
+instead of needing a second bug report to surface it — worth doing if a third such label is ever added.
+
 ## Fisheye Dewarp context-menu group (`fisheye` / `fisheyeDewarpMode`, 2026-12-15)
 
 Requested by the wisenet-camera-discovery user: a **Dewarp** group in the right-click menu, shown only for

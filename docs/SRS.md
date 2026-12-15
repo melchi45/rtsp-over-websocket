@@ -3,12 +3,26 @@
 *Detailed, testable requirements for the Player and Server, with requirement IDs referenced from [TC.md](TC.md)'s
 test cases.*
 
-**Version:** 1.1.2 · **Author:** Youngho Kim
+**Version:** 1.1.23 · **Author:** Youngho Kim
 
 **History**
 
 | Date | Change |
 | --- | --- |
+| 2026-09-17 | Added REQ-PLY-147 — real bug fix, reported directly by the user: the Motion Detection ROI "ROI N" label sits above the box's top-left corner via a static `translateY(-100%)`, which pushed it past the overlay container's own top edge (outside the visible video) whenever the ROI itself was at or near the very top of the frame. Now flips to sit below/overlapping the box's top edge instead, below `LABEL_MIN_TOP_MARGIN_PX` of clearance — the same flip REQ-PLY-140 already applies to object labels. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-17 | Added REQ-PLY-146 — requested directly by the user: "Motion Detection의 Roi 영역 테두리가 모던하지 못합니다" (the ROI border doesn't look modern). Purely visual restyle of REQ-PLY-136/137/138/139's ROI overlay — thinner 2px border (was 4px) with rounded corners for Rectangle mode, a cyan/red glowing accent palette (was flat gray/red) using `box-shadow` for the rect and `filter: drop-shadow` for the Polygon ring (so the glow follows the ring's own clipped shape), an eased `ease-in-out` pulse (was a hard `step-start` blink), and a small color-coded status dot on the ROI label via `::before`. No rendering-technique or data-model change. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-16 | Added REQ-PLY-145 — real bug fix, reported directly by the user with a screenshot: Motion Detection/Fire Detection/Digital Input/Relay/Audio Detection each computed an independent bottom-of-video label row, so simultaneous visibility rendered them on top of each other. Merged into one shared, `flex-wrap`-laid-out label row/pool; each type's own switch now only decides inclusion in the combined list, so every switch's `onChange` and `stop()` must now unconditionally re-render. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-16 | Added REQ-PLY-144, requested directly by the user: turning the "Motion Detection" Show/Hide switch back on now re-fetches the ROI catalog (`SunapiManager.getMotionDetectionConfig()`) via a new `'motiondetectionshow'` event, not just once at connect time — the switch's own `onChange` dispatches `{ channel, visible }` (same shape as `'earlyfiredetectionshow'`), the consuming page reacts by re-fetching and re-setting `motionDetectionRois`. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-16 | Added REQ-PLY-143 — two corrections to REQ-PLY-142, both confirmed directly by the user against real hardware: (1) Digital Input/Relay also match a shorter topic form without the embedded `tns1:` before `Trigger` (`tns1:Device/Trigger/DigitalInput`/`tns1:Device/Trigger/Relay`), alongside the longer forms already handled; (2) Relay also accepts the same `Index`/`AlarmOutID`/`Level` shape Digital Input uses, in addition to (not replacing) the standard `RelayToken`/`LogicalState` shape. Display behavior unchanged — still show-only-while-active, per explicit user confirmation. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-16 | Added REQ-PLY-142 — three new context-menu rows ("Digital Input"/"Relay"/"Audio Detection", Onvif Event group), requested directly by the user, all three found batched together in one real initial-connect `onmeta` dump. Each driven by its own new live ONVIF Event parser in `onvifMetadata.ts`: `tns1:Device/tns1:Trigger/tnssamsung:DigitalInput` (`AlarmInID`/`Level`), the standard `tns1:Device/tns1:Trigger/tns1:Relay` (`RelayToken`/`LogicalState`, the ONVIF `"active"`/`"inactive"` enum, not `"true"`/`"false"`), and `tns1:AudioSource/tnssamsung:AudioDetection` (`AudioSourceToken`/`Audio`+`State`, reading `active` from `State`). Same bottom-of-video label placement and standalone-row, non-capability-gated shape REQ-PLY-141 established for "Fire Detection". See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-16 | Added REQ-PLY-141 — new "Fire Detection" context-menu row (Onvif Event group), requested directly by the user with two real device captures as proof: a live `tns1:RuleEngine/Detection/EarlyFireDetection` ONVIF Event (`RuleName`/`State`, confirmed genuinely bidirectional) drives `"Fire Detection <RuleName>"` bottom-of-video labels, added/removed immediately on each `State` transition — same placement/pooling shape as REQ-PLY-131's "Motion Detection N" labels, per the user's own explicit request, but its own standalone, non-capability-gated row/switch/container, deliberately independent from the pre-existing, unrelated "Early Fire Detection" row. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-16 | Added REQ-PLY-140, revised REQ-PLY-113 — real bug fix, reported directly by the user with a real device capture (near-full-frame Fire detection, `BoundingBox top="0.0"` on a 2048x1536 frame): the object label's default "sit above the anchor" placement rendered Object Id/Type/Likelihood entirely outside the overlay container's own visible bounds whenever the anchor (bounding-box top edge or `CenterOfGravity`) was at/near the container's own top. The label now flips to sit below the anchor instead when there's insufficient room above, recomputed every `render()` call. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-16 | Added REQ-PLY-139 — two real bug fixes, both reported directly by the user with real device captures/a screenshot: (1) a Motion Detection inactive-condition event with no `tt:Key`/`Window` at all (confirmed live on both topic shapes) was silently dropped, leaving the blink stuck active forever; now clears every currently-active window instead. (2) The REQ-PLY-137/138 filled-ROI design visibly obscured the video underneath a large ROI; ROI boxes are now hollow (a real CSS `border` for `'Rectangle'`-mode/degenerate polygons, an evenodd `clip-path` ring for `'Polygon'`-mode), with a transparent interior in both cases. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-16 | Added REQ-PLY-138, requested directly by the user with the exact `attributes.cgi` attribute given: `attributes.cgi`'s device-wide `Eventsource/Support/ROIType` (`"Polygon"`/`"Rectangle"`) now decides how a Motion Detection ROI's `Coordinates` are interpreted — `"Polygon"` draws the exact outline (REQ-PLY-137); `"Rectangle"` means exactly two points (`[topLeft, bottomRight]`), drawn as a plain rectangle instead of an invalid 2-point `clip-path`. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-15 | Added REQ-PLY-137 — real bug fix, reported directly by the user against a real ROI capture: Motion Detection ROI boxes (REQ-PLY-136) drew the wrong shape/position for a non-axis-aligned ROI polygon, since the box was rendered as the polygon's own axis-aligned bounding rectangle rather than its exact outline. Boxes now clip (`clip-path`) to the exact polygon and are filled (not bordered), since a border can't correctly trace a `clip-path`'d element's diagonal edges. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-15 | Added REQ-PLY-136, requested directly by the user with real `attributes.cgi`/`eventsources.cgi` captures as proof: revises REQ-PLY-131 (unconditionally shown) — the "Motion Detection" row is now gated on `attributes.cgi`'s per-channel `VA.MotionDetection` capability, like every other row in the "Onvif Event" group. While Show is on, the library now also draws the configured Motion Detection ROI catalog (`SunapiManager.getMotionDetectionConfig()`, `eventsources.cgi?msubmenu=videoanalysis2`) as static boxes, blinking only the specific ROI whose index (`roiIndex === windowIndex + 1`, confirmed by explicit user answer) matches a currently-active window — replacing REQ-PLY-131's original whole-video border blink. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-15 | Added REQ-PLY-133, revised REQ-PLY-123, reported directly by the user: the Temperature Difference badge (REQ-PLY-122/123) never visually distinguished "just triggered" from "triggered once, arbitrarily long ago," because a real device's `State` is always `true` (a one-shot notification) — the badge's original "remove on `State: false`" design never actually fired. The badge now blinks (same blink shape as REQ-PLY-131's Motion Detection border) and auto-expires 5 seconds after each `RuleName`'s most recent trigger, restarting on re-trigger; confirmed with the user that the library does check the exact topic `tns1:RuleEngine/Detection/TemperatureDifference` it was asked about. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-15 | Revised REQ-PLY-128, requested directly by the user: verified directly against ONVIF's own published `metadatastream.xsd` whether the bare `tt:Class/tt:Type` (`Likelihood` attribute) shape used for Fire/Smoke classification actually conforms to the ONVIF standard — it does; the requirement's (and this codebase's) original text calling it a "non-standard vendor extension" was wrong. The schema instead marks the *other* field, `ClassCandidate`, `<!-- Deprecated -->`, with the bare `Type` element as the current, non-deprecated, schema-legal-`maxOccurs="unbounded"` field. `parseClassCandidates()` now prefers the `Type` list and falls back to `ClassCandidate` only when a device reports no `Type` entries, and handles more than one `Type` entry on a single object (previously silently dropped). See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
 | 2026-08-04 | Harden the YouTube demo pipeline (yt-dlp staleness, graceful shutdown, keyframe gating) and add project docs (initial version) |
 | 2026-08-04 | Add a React wrapper (Player.tsx) and demo panel, rename `custom/` to `elements/` |
 | 2026-08-26 | Added Title/Abstract/Version/Author/History metadata header |
@@ -17,6 +31,13 @@ test cases.*
 | 2026-09-07 | REQ-SRV-010/REQ-SRV-043 updated for the new optional `digestAlgorithm` (`'MD5'`/`'SHA-256'`) session field — lets the demo server's own RTSP Digest bridge exercise the player's RFC 7616 SHA-256 path, since no real camera available for testing offers it. See `MEMORY.md`. |
 | 2026-09-08 | Added REQ-PLY-117 — the overlay must not visually obscure the native `<video controls>` bar (including its overflow "more options" popup) while controls are showing, per a live bug report. |
 | 2026-09-09 | Revised REQ-PLY-115 — the "ONVIF Event" toggle row is now always present in the context menu (a status dot carries the "no data yet" state) instead of being hidden entirely until the first `VideoAnalytics` frame arrives, per a live report that the fully-hidden row read as the control having disappeared. Added REQ-PLY-118 — the Audio group (mute toggle + volume) is now a single "Audio" parent row with an "On/Off"/"Volume" flyout submenu, not two flat rows. Also reduced the context menu's overall font size/padding per direct user request. See `MEMORY.md`. |
+| 2026-09-14 | Added REQ-PLY-119/REQ-PLY-120 — a capability-gated "Temperature" context-menu group (Radiometry Min/Max box-temperature coordinate overlay, red/blue dots), requested directly by the user. See `docs/player/10-onvif-metadata-overlay.md`. |
+| 2026-09-15 | Revised REQ-PLY-120 — real bug fix, reported directly by the user against a multi-area-configured device: only the latest area's reading was ever drawn, since each `ItemID` arrives in its own separate metadata message. Now requires retaining and drawing every `ItemID`'s latest reading simultaneously, plus an `AreaName` (falling back to `ItemID`) label under each area's Max dot. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-15 | Added REQ-PLY-122/REQ-PLY-123 — a "Difference" row (independently capability-gated from "Coordinate") in the same "Temperature" context-menu group, showing a persistent fixed-position banner per currently-active Temperature Difference rule (joined by `RuleName` between a live ONVIF `tns1:RuleEngine/Detection/TemperatureDifference` event and a rule catalog fetched via new `SunapiManager.getTemperatureDifferenceRules()`), requested directly by the user. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-15 | Added REQ-PLY-127 — real bug fix, reported directly by the user: a channel switch losing Box Temperature Detection/Temperature Difference support left the previous channel's overlay content, cached data, and switch on/off state all stale. The `temperatureDetection`/`temperatureDifference` property setters now clear the corresponding cached data and reset the corresponding switch/overlay on a `true` -> `false` transition. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-15 | Added REQ-PLY-129 — real bug fix, reported directly by the user right after REQ-PLY-127 shipped: "Difference" (and "Coordinate"/"ONVIF Event") switches kept showing "On" after `stop()`, even though `stop()` already force-hid their overlays, since nothing reset the switch itself. `stop()` now also resets `onvifOverlaySwitch`/the "Coordinate" switch/the "Difference" switch to Off (same fix shape as REQ-PLY-125's "Smoke"/"Early Fire Detection" switches). See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-15 | Added REQ-PLY-130/REQ-PLY-131, requested directly by the user: the flat "ONVIF Event" toggle is now always folded into the "Onvif Event" submenu-trigger group as a renamed "Object Detection" row (REQ-PLY-130, for every channel, superseding REQ-PLY-121's own capability gating between the two shapes), and a new, uncapability-gated "Motion Detection" row (REQ-PLY-131) draws "Motion Detection N" labels at the bottom of the video plus a blinking border around it, driven by two real ONVIF Event shapes (`tns1:VideoAnalytics/tnssamsung:MotionDetection`'s `Motion` SimpleItem and `tns1:VideoSource/MotionAlarm`'s `State` SimpleItem, both accepted as equivalent triggers per explicit user answer). See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2026-09-15 | Added REQ-PLY-132 — real bug fix, found via code review right after REQ-PLY-130 shipped: an `earlyFireDetection` capability transition from `false` to `true` left the "Object Detection" row's own `onvifOverlaySwitch`/`visible` flag stale at `true`, so with "Smoke"/"Fire" both still Off, `OnvifOverlay.render()`'s object filter fell through to its unfiltered branch and kept drawing every detected object despite the group's switches all reading Off. The `earlyFireDetection` setter now also resets `onvifOverlaySwitch`/`visible` to Off on this transition. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
 
 ---
 
@@ -171,8 +192,12 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `docs/DESIGN.md` §2.7 and `MEMORY.md` for the full incident writeup). An earlier version of this
   requirement mandated the opposite (apply `Transformation` before rendering) based on an untested
   assumption; this text was corrected once real device data disproved it.
-- **REQ-PLY-113**: The label required by REQ-PLY-110 MUST be positioned at the top edge of the
-  bounding box drawn for REQ-PLY-111, when a bounding box is present.
+- **REQ-PLY-113** *(revised 2026-09-16, see REQ-PLY-140)*: The label required by REQ-PLY-110 MUST be
+  positioned at the top edge of the bounding box drawn for REQ-PLY-111 (or at the mapped
+  `CenterOfGravity` point when no bounding box is present), sitting just above that anchor point —
+  UNLESS the anchor is close enough to the overlay container's own top edge that "above" would render
+  outside the container's visible bounds (REQ-PLY-140), in which case the label MUST instead sit just
+  below the anchor.
 - **REQ-PLY-114**: The bounding box's color MUST vary by class/event type (e.g. `Human`, `Vehicle`,
   `Fire`, ...), from a built-in palette with a defined fallback color for a type not in the
   palette.
@@ -196,6 +221,457 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   flyout submenu on hover, rather than being shown as two flat rows directly in the top-level menu —
   per explicit user request. See `docs/player/01-elements-interface-exceptions.md`'s
   `contextmenuDiv()` entry and `MEMORY.md`.
+- **REQ-PLY-119** *(added 2026-09-14)*: For a device/channel whose capability advertises Radiometry
+  box-temperature detection, the context menu MUST expose a "Temperature" parent row with a
+  "Coordinate" flyout submenu (same on-hover shape as REQ-PLY-118's Audio group), containing a
+  Show/Hide toggle for a Min/Max temperature-coordinate overlay. Unlike REQ-PLY-115's "ONVIF Event"
+  row, this group MUST be hidden entirely (not just its toggle defaulted off) when the capability is
+  not present — the capability is read from `attributes.cgi`'s per-channel
+  `BoxTemperatureDetection` flag by the consuming page (this library has no `attributes.cgi` access
+  of its own) and set onto this element via a `temperatureDetection` property, mirroring how
+  `android` is already set. Requested directly by the user.
+- **REQ-PLY-120** *(added 2026-09-14, revised 2026-09-15)*: When the Show/Hide toggle from
+  REQ-PLY-119 is On and the library receives an ONVIF `tt:Event` notification on topic
+  `tns1:VideoAnalytics/Radiometry/BoxTemperatureReading` (`ttr:BoxTemperatureReading`'s
+  `ItemID`/`AreaName`/`MaxTemperature(CoordinatesX/Y)`/`MinTemperature(CoordinatesX/Y)` attributes),
+  the library MUST draw one dot per Max/Min coordinate on top of the video, scaled/positioned using
+  the same coordinate-mapping approach as REQ-PLY-110/111. The Max coordinate's dot MUST be red; the
+  Min coordinate's dot MUST be blue. A text label showing the reading's `AreaName` (falling back to
+  `ItemID` when `AreaName` is empty) MUST be shown below the Max dot. **A device may report more
+  than one independently-configured detection area (`ItemID`), each arriving in its own separate
+  metadata message rather than batched into one** (confirmed live, revised from the original
+  single-reading wording after a real report that only the most-recently-received area's dots ever
+  showed) — the library MUST retain and simultaneously draw the latest reading for *every* `ItemID`
+  seen so far, not just the most recent message overall. This overlay is independent of
+  REQ-PLY-115's "ONVIF Event" toggle and `tt:VideoAnalytics` data — a device may send one metadata
+  shape without the other.
+- **REQ-PLY-122** *(added 2026-09-15)*: For a device/channel whose capability advertises Temperature
+  Difference support, the context menu's "Temperature" group (REQ-PLY-119) MUST additionally expose
+  a "Difference" row with its own Show/Hide toggle, independently capability-gated from the
+  "Coordinate" row (a channel may support one without the other) — the parent group itself MUST show
+  if *either* row's capability is present. The capability is read from `attributes.cgi`'s per-channel
+  `TemperatureDifference` flag by the consuming page and set via a `temperatureDifference` property,
+  same shape as `temperatureDetection` (REQ-PLY-119). Before any live event can be resolved, the
+  library MUST also accept a rule catalog (`RuleName` -> `ThresholdTemperature`, fetched by the
+  consuming page via `SunapiManager.getTemperatureDifferenceRules(channel)` --
+  `/stw-cgi/eventsources.cgi?msubmenu=temperaturedifference&action=view&Channel=<N>`, `channel`
+  0-based matching `attributes.cgi`'s own numbering, confirmed live) via a `temperatureDifferenceRules`
+  property. Requested directly by the user.
+- **REQ-PLY-123** *(added 2026-09-15, revised 2026-09-15)*: When the Show/Hide toggle from
+  REQ-PLY-122 is On and the library receives an ONVIF `tt:Event` notification on topic
+  `tns1:RuleEngine/Detection/TemperatureDifference` (`tt:Source`'s `RuleName` `tt:SimpleItem` and
+  `tt:Data`'s `State` `tt:SimpleItem`) — **confirmed directly with the user that this exact topic
+  string is what the library checks** (`endsWith('RuleEngine/Detection/TemperatureDifference')` on
+  the notification's `wsnt:Topic`) — the library MUST look up that `RuleName`'s `ThresholdTemperature`
+  from the rule catalog (REQ-PLY-122) and show a badge for that rule (unlike REQ-PLY-120's
+  coordinate-anchored dots, this event carries no screen location at all, so the badge MUST be a
+  fixed on-screen position, not mapped to any point). **Revised (REQ-PLY-133)**: a real device's
+  `State` is always `"true"` — this is a one-shot notification, not a persistent on/off state as this
+  requirement originally assumed — so the badge MUST instead auto-remove itself a few seconds after
+  its most recent triggering event (not wait for a `State: "false"` event, which a real device never
+  sends) and MUST blink while shown. **Multiple rules may be simultaneously active** — the library
+  MUST show every currently-active rule at once (each its own badge/line), not only the most recently
+  triggered one, per the user's explicit choice (requested directly, alongside REQ-PLY-122, after
+  REQ-PLY-120's own single-vs-multiple lesson). This badge is independent of REQ-PLY-115's "ONVIF
+  Event" toggle, REQ-PLY-119's "Coordinate" toggle, and `tt:VideoAnalytics`/`BoxTemperatureReading`
+  data — a device may send any of these metadata shapes without the others.
+- **REQ-PLY-121** *(added 2026-09-15)*: For a device/channel whose capability advertises Early Fire
+  Detection support (`attributes.cgi`'s per-channel `EarlyFireDetection` flag, set via an
+  `earlyFireDetection` property, same shape as `temperatureDetection`/`temperatureDifference`), the
+  context menu's flat "ONVIF Event" row (REQ-PLY-115) MUST be replaced by an "Onvif Event" parent row
+  with a flyout submenu (same on-hover shape as REQ-PLY-118's Audio group) containing a "Smoke" row
+  and an "Early Fire Detection" row (REQ-PLY-124). **Unlike REQ-PLY-119's Temperature group** (which
+  always shows, hiding only unsupported rows within it), a channel that does NOT advertise
+  `EarlyFireDetection` MUST keep the original flat "ONVIF Event" row unchanged — the choice between
+  the flat row and the group is itself capability-gated, per explicit user answer. The "Smoke" row
+  MUST take over the flat toggle's on-screen position and its underlying box/label overlay
+  (REQ-PLY-110/111), but filtered to only objects whose best class candidate is `Smoke` (case-
+  insensitive) — not every detected object, per explicit user answer. Requested directly by the user.
+- **REQ-PLY-124** *(added 2026-09-15)*: The "Early Fire Detection" row (REQ-PLY-121) MUST expose a
+  Show/Hide toggle. While Show: the library MUST accept a rule catalog (`RuleIndex` -> `RuleName`/
+  `Coordinates`/settings, fetched by the consuming page via
+  `SunapiManager.getEarlyFireDetectionConfig(channel)` — `/stw-cgi/eventsources.cgi?
+  msubmenu=earlyfiredetection&action=view` — and `getEarlyFireDetectionOptions(channel)` —
+  `/stw-cgi/eventsources.cgi?msubmenu=earlyfiredetectionoptions&action=view`, both requested without a
+  `Channel=` query param per the exact URLs given by the user, so the caller's channel is picked out
+  of the full response array client-side) via an `earlyFireDetectionRules` property, and draw one box
+  (the axis-aligned bounding rectangle of each rule's `Coordinates` polygon — see this requirement's
+  own Coordinate-space note below) plus a label per rule on top of the video, coordinate-mapped the
+  same way REQ-PLY-111's bounding boxes are. The consuming page MUST also poll
+  `SunapiManager.startEarlyFireDetectionPolling(channel)` (`/stw-cgi/eventsources.cgi?
+  msubmenu=earlyfiredetection&action=check&Channel=<N>`) every 1 second while Show is On, requested
+  directly by the user, forwarding each tick's per-rule `AvgTemperature`/`MinTemperature`/
+  `MaxTemperature` readings into the library via an `earlyFireDetectionReadings` property, joined to
+  the rule catalog by `RuleIndex`; the library MUST show all three values in each rule's label.
+  Turning Hide MUST stop the poll. **Coordinate space**: `Coordinates` is assumed to be
+  already-intrinsic video pixel space, by analogy with REQ-PLY-112's `BoundingBox`/`CenterOfGravity`
+  finding — unverified against a real device. **Polygon shape**: only the axis-aligned bounding
+  rectangle of a rule's `Coordinates` is drawn (not its exact polygon outline), matching this
+  library's existing "plain `<div>`, not SVG" box-drawing approach (REQ-PLY-111) — every real sample
+  seen so far is itself already an axis-aligned rectangle; a genuinely rotated/irregular polygon would
+  render as its bounding box instead. Requested directly by the user.
+- **REQ-PLY-125** *(added 2026-09-15)*: When `stop()` is called, the "Onvif Event" group's "Smoke" and
+  "Early Fire Detection" rows (REQ-PLY-121/124) MUST both reset their own switch back to Off, not just
+  hide their overlay — requested directly by the user, since a switch left showing On after a stopped
+  session is stale/misleading state, distinct from REQ-PLY-115/119's own `stop()` handling (which hides
+  the overlay but leaves the switch itself showing whatever it last was). Resetting "Early Fire
+  Detection" specifically MUST also: hide its overlay (an independent flag from the "ONVIF Event"/
+  "Smoke" `visible` flag REQ-PLY-115/117 already covers), discard its cached rule catalog/readings
+  (so a later re-show starts from a clean fetch rather than briefly showing stale coordinates from the
+  previous session), and stop the REQ-PLY-124 poll (by notifying the consuming page the same way
+  turning the toggle off manually does, since the poll itself runs on the consuming page's own
+  `SunapiManager` instance, not this library's). This reset logic MUST be exposed as its own public
+  `stopEarlyFireDetection()` method (not only reachable via `stop()`) — see REQ-PLY-126.
+- **REQ-PLY-126** *(added 2026-09-15)*: Real bug fix, reported directly by the user: the REQ-PLY-124
+  poll kept firing (`action=check`) after playback had stopped. Root cause — `stop()` alone only
+  covers the RTSP-stream lifecycle; the poll belongs to the *SUNAPI connection's* lifecycle instead,
+  which the consuming page owns (turning its own SUNAPI-connection toggle off, or reconnecting to a
+  different device/channel, never calls this library's `stop()` at all). Fixed by extracting
+  REQ-PLY-125's reset logic into a public `stopEarlyFireDetection()` method (idempotent — safe to call
+  even when nothing was ever shown), which the consuming page MUST also call directly at both of its
+  own connection-lifecycle boundaries: before tearing down an existing SUNAPI connection, and before
+  establishing a new one (a reconnect to a possibly different device/channel must not let a poll
+  started for the *previous* connection keep running against it). `stop()` itself now just delegates
+  to this same method.
+- **REQ-PLY-127** *(added 2026-09-15)*: Real bug fix, reported directly by the user: switching to a
+  channel/device that does NOT support Box Temperature Detection or Temperature Difference left the
+  *previous* channel's Min/Max dots/labels or active-rule banner visible, its data cached, and its
+  Coordinate/Difference switch still showing "On" — REQ-PLY-119/122's own capability-flag setters only
+  ever hid the *menu row*, with nothing forcing the already-rendered overlay content or the switch's
+  own on/off indicator to reset on a capability *loss* specifically (distinct from REQ-PLY-125/126's
+  own bug: this one is triggered by the capability flag transitioning `true` -> `false`, which can
+  happen on a channel switch that never calls `stop()`/an explicit reset method at all — no new public
+  method needed here, since the consuming page already re-sets `temperatureDetection`/
+  `temperatureDifference` on every reconnect, see FR-8.8/8.9 in `wisenet-camera-discovery`'s
+  `docs/window-ui/SRS.md`). On a `true` -> `false` transition of either property, the library MUST
+  now also: clear the corresponding cached data (`onvifTemperatureReadingsByItemId`/
+  `onvifActiveTemperatureDifferenceStates`, plus the Difference rule catalog — a stale catalog could
+  otherwise resolve a same-named `RuleName` on the new channel to the wrong threshold), force-hide the
+  corresponding overlay surface regardless of the switch's last user-set value, and reset that
+  switch's own visual state back to Off.
+- **REQ-PLY-128** *(added 2026-09-15, revised 2026-09-15)*: Real gap fix + new capability, both
+  requested directly by the user with two real device captures as proof (one `tt:Class` classified
+  `Fire`, the other `Smoke`, each alongside a generic `Other` `tt:ClassCandidate` at the identical
+  `Likelihood`). Two parts: (1) **Parsing, revised**: the user asked directly whether this bare
+  `<tt:Type Likelihood="...">` element (sibling to `tt:ClassCandidate` under `tt:Class`) actually
+  conforms to the ONVIF standard — checked against ONVIF's own published `metadatastream.xsd` directly
+  rather than assumed, which disproved this requirement's own original text (and this codebase's prior
+  comments) calling it a non-standard vendor extension. The schema (`tt:Class` typed
+  `ClassDescriptor`) marks `ClassCandidate` `<!-- Deprecated -->` explicitly; the bare `Type` element
+  (`StringLikelihood` — string text, `Likelihood` as an attribute, `maxOccurs="unbounded"`) is the
+  *current, standard, non-deprecated* field. `parseClassCandidates()` MUST therefore read the `Type`
+  (`StringLikelihood`) list when a device reports any, and fall back to the deprecated `ClassCandidate`
+  list only when it reports none at all — not a likelihood-based tie-break merge between the two
+  (revised from this requirement's original "push first, let `Array.reduce` break ties" design, since
+  a deprecated field must never outrank the standard one regardless of either's numeric `Likelihood`).
+  MUST also handle more than one `Type` entry on a single object (schema-legal, `maxOccurs="unbounded"`
+  — e.g. a device reporting both `Fire` and `Smoke` simultaneously), not just one. (2) **"Fire" row**:
+  the "Onvif Event" group (REQ-PLY-121) MUST gain a second row, "Fire", sibling to "Smoke" and
+  independently toggleable (both, either, or neither may be on at once) — filtering to objects whose
+  class candidates include `Fire` (case-insensitive), the same shape "Smoke" already has for
+  `Smoke`-classified objects. Each filtered box/label MUST show the object's Bounding Box, its
+  Likelihood, and its Type (`Smoke`/`Fire`) — already satisfied by REQ-PLY-110/111/113's existing
+  box/label rendering once (1) above makes the correct candidate available to select from.
+- **REQ-PLY-129** *(added 2026-09-15)*: Real bug fix, reported directly by the user right after
+  REQ-PLY-127 shipped: `stop()` already force-hid the "ONVIF Event"/"Coordinate"/"Difference"
+  overlays (REQ-PLY-115/119/122's own `setVisible(false)`/`setTemperatureVisible(false)`/
+  `setDifferenceVisible(false)` calls), but never reset the corresponding switch's own on/off
+  indicator — so a switch left "On" before a `stop()` (any reconnect or channel change, including one
+  that doesn't trigger REQ-PLY-127's own capability-*loss* cleanup because the capability itself stays
+  `true` across it) kept displaying "On" indefinitely after the overlay was hidden, with no `onChange`
+  ever firing to correct it since the user never re-clicked a switch that visually already read "On".
+  `stop()` MUST now also reset `onvifOverlaySwitch`/the "Coordinate" switch/the "Difference" switch to
+  Off (without firing their `onChange`, matching how `Switch.ts`'s `setValue()` already behaves) — the
+  "Onvif Event" group's own "Smoke"/"Early Fire Detection" switches already got the equivalent fix
+  under REQ-PLY-125.
+- **REQ-PLY-130** *(added 2026-09-15)*: Real structural change, requested directly by the user: the
+  flat "ONVIF Event" On/Off toggle (REQ-PLY-115/116) MUST always be folded into the "Onvif Event"
+  submenu-trigger group (REQ-PLY-121), for every channel — superseding REQ-PLY-121's own gating, which
+  only showed this group (replacing the flat toggle entirely) for a channel whose `earlyFireDetection`
+  capability was `true`. Inside the group, the row MUST be renamed "Object Detection" (it toggles the
+  same class/likelihood box+label overlay REQ-PLY-110/111/113 have always drawn from
+  `tt:VideoAnalytics/tt:Frame` — the new name describes what it shows, not the ONVIF wire-shape it
+  happens to be built from) and MUST stay visible only when `earlyFireDetection` is falsy for the
+  current channel (a channel with Early Fire Detection already covers its objects via the more
+  specific "Smoke"/"Fire" rows, REQ-PLY-121/128 — showing both would be redundant, not additive). The
+  "Smoke"/"Fire"/"Early Fire Detection" rows (REQ-PLY-121/124/128) keep their existing
+  `earlyFireDetection`-gated visibility, unchanged, now as sibling rows within the same
+  always-shown group rather than the group itself appearing/disappearing as a whole.
+- **REQ-PLY-131** *(added 2026-09-15)*: New capability, requested directly by the user with four real
+  `onmeta` captures as proof. The "Onvif Event" group (REQ-PLY-121/130) MUST gain a "Motion Detection"
+  Show/Hide row, unlike every other row in this group NOT gated by any capability flag — always visible,
+  for every channel. **Trigger shapes**: the library MUST treat two structurally different ONVIF Event
+  shapes as equivalent "this configured motion window just turned on/off" triggers (per explicit user
+  answer, rather than picking one): (1) `tns1:VideoAnalytics/tnssamsung:MotionDetection` (a Wisenet
+  vendor topic) — `tt:Data`'s `Motion` `tt:SimpleItem`, active when `"1"`; (2)
+  `tns1:VideoSource/MotionAlarm` (the standard ONVIF Core topic) — `tt:Data`'s `State` `tt:SimpleItem`,
+  active when `"true"`. Both shapes carry a `tt:Key/tt:SimpleItemDescription` Name="Window" Value — a
+  0-based configured-window index — identifying which window fired. **Rendering**: while Show is on,
+  for every window whose most recently received event was active, the library MUST draw a text label
+  reading `"Motion Detection N"` where `N` is that window's 0-based index **plus 1** (index 0 → "Motion
+  Detection 1", index 1 → "Motion Detection 2", etc.) at the bottom of the rendered video area (not the
+  host element's full box — the actual, possibly letterboxed, video rect per REQ-PLY-112's own
+  `object-fit: contain` mapping), and MUST blink the border around that same rendered video rect for as
+  long as at least one window is active. A window whose most recent event turns inactive MUST have its
+  label removed immediately (not after a delay/timeout) — per explicit user answer, matching
+  REQ-PLY-122/123's own "remove on inactive, don't linger" Temperature Difference behavior rather than
+  REQ-PLY-119/120's "never removed, accepted staleness" one. **Reset**: turning the overlay off (Hide,
+  `stop()`, or an `earlyFireDetection`-loss transition) MUST hide the border/labels and reset the
+  switch's own On/Off indicator (same REQ-PLY-129 pattern as every other row's switch), same as every
+  other independently-toggleable overlay surface in this group.
+- **REQ-PLY-132** *(added 2026-09-15)*: Real bug fix, found via code review right after REQ-PLY-130
+  shipped: an `earlyFireDetection` capability transition from `false` to `true` (e.g. switching to a
+  channel that supports Early Fire Detection while the "Object Detection" row's own toggle, REQ-PLY-130,
+  was still On from a previous, non-capable channel) left `onvifOverlaySwitch`/the overlay's `visible`
+  flag stale at `true`. `applyOnvifEventMenuStructure()` only hides the "Object Detection" row itself
+  (`display:none`) on this transition — it does not reset the row's own switch or overlay flag — so
+  with the group's "Smoke"/"Fire" rows both still Off, the box/label filter (REQ-PLY-121/128) fell
+  through to its unfiltered branch and kept drawing every detected object's box/label, contradicting
+  the group's own Smoke/Fire/Early Fire Detection switches, which all correctly read Off. The
+  `earlyFireDetection` property setter MUST now also reset `onvifOverlaySwitch`/the overlay's `visible`
+  flag to Off (without firing `onChange`, same `setValue()` contract as REQ-PLY-129) on this specific
+  `false` -> `true` transition, same fix shape as REQ-PLY-127's capability-*loss* cleanup applied to a
+  capability-*gain* transition instead.
+- **REQ-PLY-133** *(added 2026-09-15)*: Real bug fix, reported directly by the user right after
+  REQ-PLY-123 shipped ("Temperature Difference 정보표시를 blink 형식으로 수정해 주세요... State가 항상 True
+  이기 때문에 몇초 후에 사라지게 합니다" — the badge must blink, and must self-expire a few seconds after
+  its last trigger, because `State` is always `true`). Revises REQ-PLY-123's original "persistent until
+  a `State: false` event" design, which never actually cleared a badge on any real device (`State` is
+  never observed to be anything but `true`) and, combined with the badge never being removed any other
+  way either, made the feature read as "not displaying" — it likely was displaying, just with no visual
+  distinction between "just triggered" and "triggered once, arbitrarily long ago." Every currently-shown
+  badge MUST now blink (same `step-start` on/off shape as REQ-PLY-131's Motion Detection border blink,
+  not an eased fade), and each `RuleName`'s badge MUST auto-remove itself a fixed duration (5 seconds by
+  default — not a value any device reports, since the one-shot event carries no duration of its own)
+  after that rule's most recently received `State: true` event, restarting the countdown on every
+  re-trigger rather than a fixed timer from first occurrence (so a repeatedly-triggering rule stays
+  continuously visible). `State: false` handling is retained as a still-immediate removal in case a
+  future/different firmware ever sends one, but is dead code against every device behavior confirmed so
+  far. Pending expiry timers MUST be canceled on `stop()`/`disconnectedCallback()` so a timer from a
+  torn-down session can't fire later.
+- **REQ-PLY-134** *(added 2026-09-15)*: New "Temperature" Show/Hide row (Onvif Event group, see
+  REQ-PLY-135), requested directly by the user with a real device capture as proof. While Show is On,
+  the library MUST draw the configured Box Temperature Detection ROI catalog
+  (`SunapiManager.getBoxTemperatureDetectionConfig()`, `/stw-cgi/eventsources.cgi?
+  msubmenu=boxtemperaturedetection&action=view&Channel=<N>`, set here via the `temperatureRois`
+  property — this element has no `eventsources.cgi` access of its own) as one axis-aligned
+  bounding-rectangle box (of each ROI's `PolygonCoordinates`, not `Coordinates`' redundant 2-point
+  short form) plus an `AreaName` label per configured ROI, coordinate-mapped the same
+  `object-fit: contain` way `EarlyFireDetectionOverlayRule`'s own boxes already are (REQ-PLY-112).
+  Each box's color MUST be driven by that area's latest known `tns1:RuleEngine/Radiometry/TemperatureAlarm`
+  ONVIF event (`onvifMetadata.ts`'s `parseOnvifTemperatureAlarmEvents`), matched by `AreaName` (the
+  event's `Areaname` `tt:SimpleItem`, not `RuleName`): **red** while `AlarmActive="true"`, **green**
+  once a `AlarmActive="false"` for that same area is received, and a neutral gray while no alarm event
+  has been received for that area yet (distinguishing "no data yet" from "confirmed not alarming").
+  The live event's active/inactive states MUST both be tracked and colored — confirmed genuinely
+  bidirectional with a second real device capture of `AlarmActive="false"` (unlike REQ-PLY-133's
+  Temperature Difference, whose real device never sends `State: false`, requiring a blink+auto-expiry
+  redesign instead; this event needs no such workaround). This row's own visibility MUST also require
+  the live `Enable` flag from that same `getBoxTemperatureDetectionConfig()` response — see REQ-PLY-135.
+- **REQ-PLY-135** *(added 2026-09-15)*: Two related changes, both requested directly by the user,
+  confirmed by explicit answer to apply together: (1) **Menu consolidation**: the standalone
+  "Temperature" submenu-trigger group (REQ-PLY-119/120/122/123) MUST be removed — its "Coordinate" and
+  "Difference" rows MUST instead be folded into the "Onvif Event" group (REQ-PLY-130) as flat sibling
+  rows, alongside "Object Detection"/"Smoke"/"Fire"/"Early Fire Detection"/"Motion Detection" and the
+  new "Temperature" row (REQ-PLY-134) — same always-shown-group, independently-gated-row shape those
+  already use, not a nested sub-flyout. (2) **`Enable`-based gating**: the live `Enable` flag from
+  `getBoxTemperatureDetectionConfig()` (REQ-PLY-134) MUST gate all three Temperature-related rows
+  jointly, *in addition to* (not replacing) each row's own existing `attributes.cgi`-based capability
+  flag — "Coordinate" requires `temperatureDetection && temperatureRoiEnable`, "Difference" requires
+  `temperatureDifference && temperatureRoiEnable`, and "Temperature" (no `attributes.cgi` capability of
+  its own) requires only `temperatureRoiEnable`. A `temperatureRoiEnable` `true` -> `false` transition
+  MUST reset all three rows' switches/overlays/cached data at once (the union of what
+  `temperatureDetection`'s and `temperatureDifference`'s own capability-*loss* cleanup, REQ-PLY-127,
+  already do individually, plus the new "Temperature" row's own), same "switch value doesn't imply
+  `onChange`" reset shape REQ-PLY-127/129 already established.
+- **REQ-PLY-136** *(added 2026-09-15)*: Revises REQ-PLY-131, requested directly by the user with real
+  `attributes.cgi`/`eventsources.cgi` captures as proof. **Capability gate**: the "Motion Detection" row
+  MUST NOT be shown unconditionally any more — it MUST require `attributes.cgi`'s per-channel
+  `Eventsource/Support/VA.MotionDetection` flag, same `attributes.cgi`-derived-property shape every
+  other row in the "Onvif Event" group already uses (`motionDetection`, mirroring
+  `temperatureDetection`/`earlyFireDetection`). **ROI overlay**: while Show is on, the library MUST also
+  draw the channel's configured Motion Detection ROI catalog
+  (`SunapiManager.getMotionDetectionConfig()`, `/stw-cgi/eventsources.cgi?msubmenu=videoanalysis2&
+  action=view&Channel=<N>`, filtered to the response entry whose `DetectionType` is `"MotionDetection"`)
+  as one axis-aligned bounding-rectangle box (of each ROI's `Coordinates` polygon) plus a `"ROI N"`
+  label per configured ROI, coordinate-mapped the same `object-fit: contain` way REQ-PLY-112 established.
+  **Per-ROI blink, replacing the whole-video border**: REQ-PLY-131's original design (a single border
+  blinking around the entire video whenever any window was active) MUST be removed. Instead, only the
+  specific ROI box whose `roiIndex` matches a currently-active window MUST blink — confirmed by explicit
+  user answer, the join is `roiIndex === windowIndex + 1` (ONVIF's `Window` is 0-based, this endpoint's
+  own `ROI` numbering is 1-based). A window with no matching ROI in the catalog draws nothing extra (no
+  error, no fallback highlight). The pre-existing "Motion Detection N" bottom-of-video labels
+  (REQ-PLY-131) are unchanged by this revision. **Reset**: turning the capability off (a
+  `motionDetection` `true` -> `false` transition), `stop()`, or Hide MUST reset the row's switch and
+  clear/hide the ROI boxes and bottom labels, same REQ-PLY-127/129 pattern every other row in this group
+  already follows.
+- **REQ-PLY-137** *(added 2026-09-15)*: Real bug fix, reported directly by the user against a real
+  device capture: REQ-PLY-136's ROI boxes MUST NOT be rendered as the axis-aligned bounding rectangle
+  of each ROI's `Coordinates` polygon — a real ROI (up to `MaxROI` points per `attributes.cgi`, `= 8` on
+  the reporting device) is not guaranteed to be axis-aligned, and a real capture's ROI 2 was a rotated
+  quadrilateral whose bounding-box approximation drew a box in the wrong position covering a
+  significantly larger area than the actual configured zone. Each box MUST instead be clipped
+  (`clip-path`) to the *exact* polygon outline, not just its bounding rectangle; since a `border` cannot
+  correctly trace a `clip-path`'d element's own diagonal edges, each box MUST be rendered as a filled
+  region (translucent background-color) rather than a bordered one, with the existing blink animation
+  (REQ-PLY-136) now varying `background-color` instead of `border-color`. The box's `left`/`top`/
+  `width`/`height` (and the `"ROI N"` label's position) still use the polygon's own bounding rectangle —
+  only what visibly *paints* within that rectangle changes.
+- **REQ-PLY-138** *(added 2026-09-16)*: Requested directly by the user, with the exact `attributes.cgi`
+  attribute given: REQ-PLY-137's `clip-path`-as-exact-polygon rendering MUST only apply when the
+  channel's device-wide `attributes.cgi` `Eventsource/Support/ROIType` is exactly `"Polygon"` — the
+  consuming page sets a new `motionDetectionRoiType` property (`'Rectangle'` | `'Polygon'`) after
+  reading that flag, same "this element has no `attributes.cgi` access of its own" shape as every other
+  capability property. When `ROIType` is anything other than `"Polygon"` (including absent —
+  `"Rectangle"` MUST be the fallback), a Motion Detection ROI's `Coordinates` MUST be interpreted as
+  exactly two points, `[topLeft, bottomRight]`, not an arbitrary polygon — the box MUST be drawn as the
+  plain axis-aligned rectangle those two corners describe (no `clip-path` at all, since a 2-point
+  `clip-path: polygon(...)` is invalid CSS whose cross-browser behavior on failure isn't guaranteed).
+  The library itself (not having `attributes.cgi` access) MUST default to `'Polygon'` when
+  `motionDetectionRoiType` is never set by the consuming page at all — preserving REQ-PLY-137's own
+  already-verified real-capture (Polygon-shaped) behavior for a consuming page that hasn't been updated
+  to set this new property yet, rather than silently reverting to the old, already-fixed bounding-box
+  bug for exactly the callers least likely to have the new capability wiring.
+- **REQ-PLY-139** *(added 2026-09-16)*: Two related, real bug fixes, both reported directly by the user
+  against real device data. **(1) Inactive Motion Detection events with no `Window` index MUST clear
+  every currently-active window, not be dropped.** A real device's inactive-condition event (`tt:Data`'s
+  `Motion="0"`/`State="false"`) omits `tt:Key`/`Window` entirely on BOTH topic shapes — confirmed live,
+  unlike every active-condition capture seen so far, which always includes it. The library MUST NOT
+  silently discard such an event (the original behavior, which left `onvifActiveMotionDetectionWindows`
+  — and so the "Motion Detection N" label/ROI blink — stuck active forever once a device sent this
+  shape); instead, an inactive event with no `windowIndex` MUST clear the *entire* active-window set,
+  since there is no way to know which single window it refers to. An active event with no `windowIndex`
+  (unobserved on any real device so far) is still dropped — there is nothing sensible to activate
+  without an index. **(2) ROI boxes MUST have a transparent interior — only the border/outline MAY be
+  visually filled/blink.** REQ-PLY-137/138's filled-interior design (a translucent or opaque fill
+  covering the ROI's entire clipped/bounding area) visibly obscured the video underneath a large ROI,
+  confirmed by the user with a screenshot. The library MUST instead draw a hollow shape in both
+  `motionDetectionRoiType` modes: `'Rectangle'` (and any `'Polygon'`-typed ROI with fewer than 3 points)
+  MUST use a real, unclipped CSS border (no `clip-path` at all, so the border paints normally, exactly
+  as REQ-PLY-138 already established); `'Polygon'` (3+ points) MUST draw a thin ring — the exact outer
+  polygon combined with a smaller polygon inset toward its own centroid, using an evenodd `clip-path`
+  so the interior between the two paints is left transparent — since a `border` still cannot trace a
+  `clip-path`'d element's own diagonal edges (REQ-PLY-137's own finding still applies). The blink
+  animation MUST still apply only to whichever visual property that mode's static appearance actually
+  uses (`border-color` for the rectangle case, `background-color` for the ring's own thin fill area).
+- **REQ-PLY-140** *(added 2026-09-16)*: Real bug fix, reported directly by the user with a real device
+  capture (a near-full-frame Fire detection, `BoundingBox` spanning almost the entire 2048x1536 video,
+  `top="0.0"`). REQ-PLY-113's "label sits above its anchor" (`translateY(-100%)`) placement pushes the
+  label entirely outside the overlay container's own visible bounds when the anchor (bounding-box top
+  edge, or the mapped `CenterOfGravity` when no bounding box is present) is at or near the container's
+  own top edge — Object Id/Type/Likelihood all still rendered, but effectively invisible. The library
+  MUST instead place the label below the anchor (flush against it, not offset) whenever the anchor's
+  own distance from the container's top is under a small fixed margin (an estimate of the label's own
+  rendered height — not measured via a synchronous DOM layout read, which this class deliberately
+  avoids elsewhere per REQ-PLY-112's own `ResizeObserver` rationale). This decision MUST be
+  recomputed every `render()` call (not fixed once at node-creation time, unlike this pooled label's
+  other static styling), since it depends on that render's own computed anchor position.
+- **REQ-PLY-141** *(added 2026-09-16)*: New "Fire Detection" context-menu row (Onvif Event group),
+  requested directly by the user with two real device captures as proof, driven by a new live
+  `tns1:RuleEngine/Detection/EarlyFireDetection` ONVIF Event (`onvifMetadata.ts`'s
+  `parseOnvifEarlyFireDetectionEvents`, `RuleName`/`State` `tt:SimpleItem`s under `tt:Source`/`tt:Data`
+  — confirmed by the user to be genuinely bidirectional: `State="true"` on trigger, `State="false"` on
+  end, not one-shot like REQ-PLY-133's Temperature Difference). While Show is On, the library MUST draw
+  a `"Fire Detection <RuleName>"` text label at the bottom of the video for every rule whose most
+  recently received `State` was `true`, added immediately on `State="true"` and removed immediately on
+  `State="false"` — same bottom-anchored placement (tracking the rendered, possibly letterboxed video
+  rect, not the host element's full box) and per-key accumulate/remove shape REQ-PLY-131's "Motion
+  Detection N" labels already use, per the user's own explicit request to mirror that row's behavior.
+  This row MUST be a standalone row with its own independent Show/Hide switch — confirmed by explicit
+  user answer — NOT folded into the pre-existing, unrelated "Early Fire Detection" row (REQ-PLY-121/124,
+  which draws a `SunapiManager`-polled rule catalog as coordinate-mapped boxes, a completely different
+  data source despite the overlapping ONVIF topic name). Unlike "Motion Detection" (which has since
+  grown `attributes.cgi` capability gating), this row MUST NOT be capability-gated — always shown for
+  every channel, per the user's own explicit choice when asked directly.
+- **REQ-PLY-142** *(added 2026-09-16)*: Three new context-menu rows (Onvif Event group) — "Digital
+  Input", "Relay", "Audio Detection" — requested directly by the user, all three found batched together
+  in a single real initial-connect `onmeta` dump alongside Motion Detection/Early Fire Detection.
+  Confirmed by explicit user answer: each is its own standalone row with its own independent Show/Hide
+  switch (not combined into one row), same shape as REQ-PLY-141's "Fire Detection", and same
+  deliberately-not-capability-gated, always-shown-for-every-channel choice. Each is driven by its own
+  new live ONVIF Event, parsed by `onvifMetadata.ts`:
+  - **Digital Input** (`tns1:Device/tns1:Trigger/tnssamsung:DigitalInput`, `parseOnvifDigitalInputEvents`):
+    `Index`/`AlarmInID` under `tt:Source`, `Level` (`"true"`/`"false"`) under `tt:Data`. While Show is
+    On, the library MUST draw a `"Digital Input <AlarmInID>"` label for every currently-active
+    (`Level="true"`) alarm input, added/removed immediately on each transition, keyed by `AlarmInID` (not
+    `Index`).
+  - **Relay** (`tns1:Device/tns1:Trigger/tns1:Relay`, the standard ONVIF Core relay-output topic,
+    `parseOnvifRelayEvents`): `RelayToken` under `tt:Source`, `LogicalState` under `tt:Data` — the
+    standard ONVIF `RelayLogicalState` enum string `"active"`/`"inactive"`, NOT the `"true"`/`"false"`
+    convention every other event in this file uses. While Show is On, the library MUST draw a
+    `"Relay <N>"` label for every currently-active (`LogicalState="active"`) relay, `N` being the
+    token's own trailing digit(s) (e.g. `"Relay-1"` → `"1"`), falling back to the raw token when it has
+    none, keyed by `RelayToken`.
+  - **Audio Detection** (`tns1:AudioSource/tnssamsung:AudioDetection`, `parseOnvifAudioDetectionEvents`):
+    `AudioSourceToken` under `tt:Source`; `tt:Data` carries *two* boolean fields, `Audio` and `State`
+    (both `"false"` in the one real capture given) — the library MUST read active/inactive from `State`
+    (this file's own established canonical field name for every other event here), not `Audio`. While
+    Show is On, the library MUST draw a plain `"Audio Detection"` label (no per-source suffix) for as
+    long as at least one source is active.
+  All three MUST use the same bottom-anchored, rendered-video-rect-tracking placement and per-key
+  accumulate-on-active/remove-on-inactive shape REQ-PLY-131/141 already established.
+- **REQ-PLY-143** *(added 2026-09-16)*: Two corrections to REQ-PLY-142, both confirmed directly by the
+  user against real hardware, display behavior unchanged (still show-only-while-active, same as
+  REQ-PLY-131/141 — an explicit user choice, not REQ-PLY-142's default assumption). **(1) A second topic
+  form for both Digital Input and Relay.** Real devices have been observed sending a shorter form
+  without the embedded `tns1:` before `Trigger` — `tns1:Device/Trigger/DigitalInput` and
+  `tns1:Device/Trigger/Relay` — alongside the longer forms REQ-PLY-142 already handled
+  (`tns1:Device/tns1:Trigger/tnssamsung:DigitalInput`/`tns1:Device/tns1:Trigger/tns1:Relay`). The library
+  MUST treat both forms as equivalent for each event type (matched independently, not one replacing the
+  other), same "accept every topic-shape variant a real device sends" precedent
+  `OnvifMotionDetectionEvent`'s own two topic shapes already set. **(2) A second wire shape for Relay.**
+  In addition to the standard ONVIF Core `RelayToken`/`LogicalState` shape (REQ-PLY-142), a Relay
+  notification MAY instead carry the same `Index`/`AlarmOutID`/`Level` shape Digital Input uses
+  (`AlarmOutID` in place of `AlarmInID`) — confirmed by explicit user answer: the library MUST support
+  BOTH shapes (not replace the existing one), preferring `RelayToken`/`LogicalState` when a notification
+  carries both. The "Relay `<N>`" label's join key/number MUST normalize either shape to one identifier
+  (`RelayToken` verbatim, or `AlarmOutID` when that shape is used instead).
+- **REQ-PLY-144** *(added 2026-09-16)*: Requested directly by the user. Turning the "Motion Detection"
+  row's Show/Hide switch back ON MUST re-fetch the channel's Motion Detection ROI catalog (the same
+  `SunapiManager.getMotionDetectionConfig()` REQ-PLY-136 already established), not only rely on the
+  one-shot eager fetch the consuming page makes when the `motionDetection` capability is first
+  detected — a channel's ROI configuration can change after connecting, and the eager fetch alone would
+  otherwise never pick that up short of a full reconnect. The switch's own `onChange` MUST dispatch a
+  new `'motiondetectionshow'` DOM event carrying `{ channel, visible }` (the same `{channel, visible}`
+  shape REQ-PLY-124's `'earlyfiredetectionshow'` already uses) on every toggle, not only when turning
+  on — this element has no `eventsources.cgi` access of its own (same reasoning
+  `temperatureDifferenceRuleCatalog`'s own field comment gives), so the consuming page is what actually
+  performs the re-fetch and pushes the result back in via the existing `motionDetectionRois` property.
+- **REQ-PLY-145**: Real bug fix, reported directly by the user with a screenshot: "Motion Detection",
+  "Fire Detection" (REQ-PLY-141), "Digital Input"/"Relay"/"Audio Detection" (REQ-PLY-142/143) each
+  computed their own bottom-of-video label row independently, so whenever more than one was
+  simultaneously visible their rows rendered on top of each other, producing illegible overlapping
+  text. The library MUST merge all five into one shared bottom-anchored label row: a single container
+  (`onvif-bottom-event-labels-overlay`) and one pooled label class (`onvif-bottom-event-label`) laid out
+  with ordinary `flex-wrap` flow — not five independently-computed absolute positions — so any
+  combination of simultaneously-active labels lays out left-to-right, wrapping instead of overlapping.
+  Each type's own Show/Hide switch continues to gate only whether *that* type's labels are included in
+  the one combined list (computed fresh on every `render()` call from all five flags/data sources
+  together); it no longer drives a container of its own. Because visibility is now decided inside
+  `render()` itself rather than by a switch's own container-hidden side effect, each of the five
+  switches' `onChange` handlers MUST unconditionally re-render on every toggle (not only when turning
+  on), and `stop()` MUST also re-render once after resetting all five flags to `false`, or a switch
+  turned off would leave its own stale labels on screen until an unrelated event next changed the list.
+- **REQ-PLY-146** *(added 2026-09-17)*: Requested directly by the user: the Motion Detection ROI
+  overlay's visual style (REQ-PLY-136 rectangle border/REQ-PLY-137/138 polygon ring/REQ-PLY-139 hollow
+  interior) MUST be restyled to look modern, with no change to the underlying rendering technique (a
+  real `border` for Rectangle mode, the evenodd multi-subpath `clip-path` ring for Polygon mode) or to
+  any data flow. The border width MUST be reduced from 4px to 2px, and Rectangle mode MUST gain rounded
+  corners. Both modes MUST use an accent-color palette (cyan at rest, red while active) with a soft glow
+  — `box-shadow` for the Rectangle border, `filter: drop-shadow` for the Polygon ring specifically
+  because `filter` is applied after `clip-path` and so traces the ring's own clipped shape, unlike
+  `box-shadow` which would draw around the element's full rectangular bounding box regardless of the
+  clip. The active-state blink MUST use an eased `ease-in-out` animation (not the previous hard
+  `step-start` on/off flicker), and the bottom ROI label MUST show a small color-coded status dot
+  (`::before`) that switches from cyan to red together with the ROI's own active state.
+- **REQ-PLY-147** *(added 2026-09-17)*: Real bug fix, reported directly by the user: the Motion
+  Detection ROI's "ROI N" label MUST NOT render outside the video's own visible bounds. The label
+  previously sat above the ROI box's top-left corner via a static `translateY(-100%)` regardless of the
+  box's own position — when the box's top edge was at or near the very top of the rendered video
+  (`minY` below `LABEL_MIN_TOP_MARGIN_PX`), this pushed the label past the overlay container's own top
+  edge, outside the visible video area entirely. The label MUST instead flip to sit just below/
+  overlapping the box's top edge (`translateY(0)`) whenever there is insufficient room above it — the
+  same flip REQ-PLY-140 already established for the `VideoAnalytics` object label.
 
 ## 5. Server requirements (`src/server`)
 

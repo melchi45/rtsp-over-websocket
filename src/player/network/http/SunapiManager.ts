@@ -5,6 +5,7 @@ import { fromHex } from '../../util/hex';
 import { SunapiClient, type SunapiClientDeviceInfo, type SunapiClientError, type DigestCache } from './SunapiClient';
 import { HTTP_STATUS_CODES } from './HttpStatusCode';
 import { createDebugLogger, type DebugConfig, type DebugLogger, NOOP_DEBUG_LOGGER } from '../../util/debugLog';
+import { XmlParser } from './XmlParser';
 
 /**
  * Ported from the legacy player’s Network/http/sunapiManager — a thin
@@ -85,7 +86,9 @@ const CGI = {
   RECORDING_CGI: 'recording.cgi',
   VIDEO_CGI: 'video.cgi',
   AI_CGI: 'ai.cgi',
-  EVENT_RULES_CGI: 'eventrules.cgi'
+  EVENT_RULES_CGI: 'eventrules.cgi',
+  NETWORK_CGI: 'network.cgi',
+  EVENTSOURCES_CGI: 'eventsources.cgi'
 } as const;
 
 const SUBMENU = {
@@ -107,7 +110,13 @@ const SUBMENU = {
   SNAPSHOT: 'snapshot',
   GET_CLIENT_IP: 'getclientip',
   DYNAMIC_RULES_OPTIONS: 'dynamicrulesoptions',
-  DYNAMIC_RULES: 'dynamicrules'
+  DYNAMIC_RULES: 'dynamicrules',
+  SIP_CALL: 'sipcall',
+  TEMPERATURE_DIFFERENCE: 'temperaturedifference',
+  EARLY_FIRE_DETECTION: 'earlyfiredetection',
+  EARLY_FIRE_DETECTION_OPTIONS: 'earlyfiredetectionoptions',
+  BOX_TEMPERATURE_DETECTION: 'boxtemperaturedetection',
+  VIDEO_ANALYSIS2: 'videoanalysis2'
 } as const;
 
 const ACTION = { VIEW: 'view', SET: 'set', ADD: 'add', UPDATE: 'update', REMOVE: 'remove', CONTROL: 'control', MONITORDIFF: 'monitordiff', CHECK: 'check' } as const;
@@ -122,6 +131,240 @@ void ACTION.CHECK; // only ACTION.VIEW is ever used in sunapiManager — the res
 const PARAMS = { CHANNEL_ID_LIST: 'ChannelIDList', OVERLAPPED_ID: 'OverlappedID' } as const;
 
 const LONG_POLLING_TIMEOUT = 15000;
+
+/** `/stw-cgi/network.cgi?msubmenu=sipcall` -- polled every 500ms (see
+ *  `startSipCallPolling()`) once `supportSIP` is detected (see
+ *  `detectSipSupport()`), and driven by `startSipCall()`/`stopSipCall()`.
+ *  `CallState` is the real SIP call's own state; `TestCallState` reports a
+ *  separate device-side "test call" feature's own result -- they're both
+ *  present on every `action=check` response, not mutually exclusive. Field
+ *  names/shape follow this file's own established flat-PascalCase,
+ *  no-wrapper-key convention (e.g. `getClientIp()`'s `ClientIPAddress`) --
+ *  unverified against a real SIP-capable device at the time this was
+ *  written; adjust if a real device's response differs. */
+const SIP_POLL_INTERVAL_MS = 500;
+const SIP_CALL_REQUEST = { START: 'StartVMS', STOP: 'StopVMS' } as const;
+export type SipCallState = 'Idle' | 'Ringing' | 'Call' | 'None';
+export type SipTestCallState = 'Idle' | 'Trying' | 'Success' | 'Failure';
+export interface SipStateChangeEventDetail {
+  supportSIP: boolean;
+  callState: SipCallState;
+  testCallState: SipTestCallState;
+}
+/** Dispatched on `SunapiManager` itself (it `extends EventTarget`) whenever
+ *  the 500ms sipcall poll observes `callState`/`testCallState` actually
+ *  change -- not on every poll tick, to avoid spamming a listener with
+ *  identical values twice a second. `detail` is a `SipStateChangeEventDetail`. */
+export const SIP_STATE_CHANGE_EVENT = 'sipstatechange';
+
+/** One configured rule from `getTemperatureDifferenceRules()` --
+ *  `/stw-cgi/eventsources.cgi?msubmenu=temperaturedifference`, see that
+ *  method's own doc comment for the full context. */
+export interface TemperatureDifferenceRule {
+  ruleIndex: number;
+  ruleName: string;
+  duration: number;
+  thresholdTemperature: number;
+}
+
+/** One point of a Box Temperature Detection ROI's rectangle, from
+ *  `getBoxTemperatureDetectionConfig()`'s own `PolygonCoordinates` field
+ *  (below) -- same `{x,y}` shape as `EarlyFireDetectionCoordinate`, so
+ *  `OnvifOverlay`'s existing bounding-box-of-polygon rendering can be reused
+ *  as-is for these ROI boxes too. */
+export interface BoxTemperatureDetectionRoiPoint {
+  x: number;
+  y: number;
+}
+
+/** One configured Box Temperature Detection ROI, from
+ *  `getBoxTemperatureDetectionConfig()` below -- requested directly by the
+ *  user, with a real device capture as proof. `areaName` is the join key a
+ *  live `tns1:RuleEngine/Radiometry/TemperatureAlarm` ONVIF event's own
+ *  `Areaname` `tt:SimpleItem` is matched against (see `onvifMetadata.ts`'s
+ *  `OnvifTemperatureAlarmEvent`), not `roiIndex`/`ruleIndex` -- confirmed by
+ *  the user's own real capture, where the event's `Areaname="B"` matches this
+ *  type's `areaName` directly. `coordinates` reads the device's own
+ *  `PolygonCoordinates` (four rectangle-corner points) rather than the
+ *  redundant, 2-point `Coordinates` field the same ROI also carries -- both
+ *  describe the identical rectangle in the one real capture seen so far, and
+ *  `PolygonCoordinates` is shape-compatible with `EarlyFireDetectionRule`'s
+ *  own `coordinates`, letting the overlay reuse the exact same
+ *  bounding-box-of-polygon rendering method for both. */
+export interface BoxTemperatureDetectionRoi {
+  roiIndex: number;
+  areaName: string;
+  coordinates: BoxTemperatureDetectionRoiPoint[];
+}
+
+/** `/stw-cgi/eventsources.cgi?msubmenu=boxtemperaturedetection&action=view&Channel=<N>`'s
+ *  own per-channel entry -- requested directly by the user, with a real
+ *  device capture as proof. Unlike `EarlyFireDetectionConfig`, this endpoint
+ *  IS queried with a `Channel=<N>` param (confirmed by the user's own exact
+ *  URL), same shape as `getTemperatureDifferenceRules()` -- see that
+ *  method's own doc comment for why only `[0]` is read rather than
+ *  `findChannelEntry()`. `enable` gates this repo's own "Coordinate"/
+ *  "Difference"/"Temperature" context-menu rows (REQ-PLY-134/135) in
+ *  addition to (not instead of) each row's own existing `attributes.cgi`
+ *  capability flag -- see `RTSPOverWebSocket.ts`'s `temperatureRoiEnable`
+ *  setter and `applyTemperatureMenuState()`. */
+export interface BoxTemperatureDetectionConfig {
+  channel: number;
+  enable: boolean;
+  rois: BoxTemperatureDetectionRoi[];
+}
+
+/** One point of a Motion Detection ROI polygon, from `getMotionDetectionConfig()`
+ *  below (REQ-PLY-136, requested directly by the user with a real device
+ *  capture as proof) -- same `{x,y}` shape as every other coordinate type in
+ *  this file. */
+export interface MotionDetectionRoiPoint {
+  x: number;
+  y: number;
+}
+
+/** One configured Motion Detection ROI, from `getMotionDetectionConfig()`
+ *  below. `roiIndex` is the join key a live ONVIF Motion Detection event's
+ *  `Window` index is matched against -- confirmed by explicit user answer:
+ *  `roiIndex === windowIndex + 1` (ONVIF `Window` is 0-based, this endpoint's
+ *  own `ROI` numbering is 1-based), not a direct equality the way
+ *  `BoxTemperatureDetectionRoi`'s `areaName` join works. Only `roiIndex`/
+ *  `coordinates` are kept (not `Mode`/`SensitivityLevel`/`ThresholdLevel`/
+ *  `HandoverIndex`/`Duration`, which the real response also carries) --
+ *  same minimal-fields-actually-used precedent `BoxTemperatureDetectionRoi`
+ *  already set (that type doesn't keep its own ROI's non-coordinate fields
+ *  either). `coordinates` reads this ROI's `Coordinates` field (the only
+ *  polygon field this response carries -- unlike Box Temperature Detection's
+ *  ROI, there's no separate `PolygonCoordinates`/`Coordinates` pair to choose
+ *  between here). */
+export interface MotionDetectionRoi {
+  roiIndex: number;
+  coordinates: MotionDetectionRoiPoint[];
+}
+
+/** `/stw-cgi/eventsources.cgi?msubmenu=videoanalysis2&action=view&Channel=<N>`'s
+ *  own per-channel, per-`DetectionType` entry -- requested directly by the
+ *  user, with a real device capture as proof. Only the entry whose
+ *  `DetectionType` is `"MotionDetection"` is read (see `getMotionDetectionConfig()`'s
+ *  own doc comment for why filtering by that field, not `[0]`, is the safer
+ *  read here). */
+export interface MotionDetectionConfig {
+  channel: number;
+  rois: MotionDetectionRoi[];
+}
+
+/** One point of an Early Fire Detection rule's detection-area polygon
+ *  (`/stw-cgi/eventsources.cgi?msubmenu=earlyfiredetection`'s own
+ *  `Rule[].Coordinates[]`) -- requested directly by the user. Unverified
+ *  against a real device whether this is already-intrinsic video pixel
+ *  space (like `tt:BoundingBox`, see `onvifMetadata.ts`'s own
+ *  `parseBoundingBox()` comment) or some other fixed grid; assumed to be the
+ *  former by analogy, since the sample coordinates given (up to ~1878x1452)
+ *  are the right order of magnitude for a real channel resolution rather
+ *  than a normalized 0-9999-style ROI grid. */
+export interface EarlyFireDetectionCoordinate {
+  x: number;
+  y: number;
+}
+
+/** One configured Early Fire Detection rule, from `getEarlyFireDetectionConfig()`
+ *  below -- requested directly by the user. `coordinates` is the rule's own
+ *  detection-area polygon (see `EarlyFireDetectionCoordinate`'s own doc
+ *  comment); everything else mirrors the device's per-rule settings verbatim
+ *  (flat-PascalCase-to-camelCase, this file's own established convention). */
+export interface EarlyFireDetectionRule {
+  ruleIndex: number;
+  ruleName: string;
+  duration: number;
+  detectionDistance: number;
+  temperatureOffsetEnable: boolean;
+  temperatureOffset: number;
+  thresholdTemperatureEnable: boolean;
+  thresholdTemperature: number;
+  detectSmokeEnable: boolean;
+  coordinates: EarlyFireDetectionCoordinate[];
+}
+
+/** `/stw-cgi/eventsources.cgi?msubmenu=earlyfiredetection&action=view`'s own
+ *  per-channel entry -- requested directly by the user. Fetched without a
+ *  `Channel=` query param (per the exact URL the user gave), so the caller's
+ *  channel is picked out of the full response array via `findChannelEntry()`
+ *  rather than assumed to be `[0]`. */
+export interface EarlyFireDetectionConfig {
+  channel: number;
+  enable: boolean;
+  sensitivity: number;
+  rules: EarlyFireDetectionRule[];
+}
+
+export interface EarlyFireDetectionTemperatureRange {
+  min: number;
+  max: number;
+}
+
+/** `/stw-cgi/eventsources.cgi?msubmenu=earlyfiredetectionoptions&action=view`'s
+ *  own per-channel entry -- requested directly by the user. Same
+ *  no-`Channel=`-param shape as `EarlyFireDetectionConfig` above. */
+export interface EarlyFireDetectionOptionsConfig {
+  channel: number;
+  temperatureUnit: string;
+  temperature: { celsius: EarlyFireDetectionTemperatureRange; fahrenheit: EarlyFireDetectionTemperatureRange };
+  temperatureOffset: { celsius: EarlyFireDetectionTemperatureRange; fahrenheit: EarlyFireDetectionTemperatureRange };
+}
+
+/** One rule's live reading from `/stw-cgi/eventsources.cgi?
+ *  msubmenu=earlyfiredetection&action=check&Channel=<N>` -- polled every
+ *  `EARLY_FIRE_DETECTION_POLL_INTERVAL_MS` while the "Early Fire Detection"
+ *  Show/Hide toggle is on (requested directly by the user), joined against
+ *  `EarlyFireDetectionRule.coordinates` by `ruleIndex` on the consuming side
+ *  (`RTSPOverWebSocket`/`OnvifOverlay`), since this check response carries no
+ *  coordinates of its own. */
+export interface EarlyFireDetectionReading {
+  ruleIndex: number;
+  ruleName: string;
+  avgTemperature: number;
+  minTemperature: number;
+  maxTemperature: number;
+  /** Duplicated from the check response's own channel-level `TemperatureUnit`
+   *  onto every rule reading (rather than only on the surrounding
+   *  `EarlyFireDetectionReadingEventDetail`) so a consumer that keeps
+   *  readings keyed by `ruleIndex` (`RTSPOverWebSocket`) doesn't also need to
+   *  separately track the channel-level detail just for this one field. */
+  temperatureUnit?: string;
+}
+
+export interface EarlyFireDetectionReadingEventDetail {
+  channel: number;
+  temperatureUnit?: string;
+  readings: EarlyFireDetectionReading[];
+}
+
+/** Dispatched on `SunapiManager` itself (see `SIP_STATE_CHANGE_EVENT`'s own
+ *  doc comment for the identical pattern) every `EARLY_FIRE_DETECTION_POLL_INTERVAL_MS`
+ *  while `startEarlyFireDetectionPolling()` is active -- unlike SIP's
+ *  change-only dispatch, this fires on *every* successful poll tick
+ *  (temperature readings are expected to fluctuate continuously, so there's
+ *  no meaningful "unchanged" case worth suppressing). */
+export const EARLY_FIRE_DETECTION_READING_EVENT = 'earlyfiredetectionreading';
+
+/** 1 second, requested directly by the user ("1초에 한번씩 요청"). */
+const EARLY_FIRE_DETECTION_POLL_INTERVAL_MS = 1000;
+
+/** Finds the one entry of a channel-list-shaped array response (e.g.
+ *  `EarlyFireDetection`/`EarlyFireDetectionOptions`) matching `channel` --
+ *  needed because, unlike `getTemperatureDifferenceRules()`'s own
+ *  `Channel=<N>` query param (which scopes the device's response to a single
+ *  array entry), the Early Fire Detection view endpoints are requested
+ *  without a `Channel` param (per the exact URLs requested directly by the
+ *  user), so the response may legitimately list every channel and the
+ *  caller's own channel has to be picked out client-side instead of assumed
+ *  to be `[0]`. */
+function findChannelEntry(list: unknown, channel: number): Record<string, unknown> | undefined {
+  if (!Array.isArray(list)) {
+    return undefined;
+  }
+  return (list as Record<string, unknown>[]).find((entry) => Number(entry.Channel) === channel);
+}
 
 function unwrapResponse(response: unknown): Record<string, unknown> {
   let result: unknown = typeof response === 'string' ? JSON.parse(response) : response;
@@ -175,7 +418,7 @@ function flattenChannelGroupedFields(data: Record<string, unknown>, wrapperKey: 
   return flattened;
 }
 
-export class SunapiManager {
+export class SunapiManager extends EventTarget {
   /**
    * Digest challenges (realm/nonce/etc.) surviving *across* `init()` calls
    * for the same device, keyed by `digestCacheKey()`. `init()` always
@@ -204,6 +447,36 @@ export class SunapiManager {
   }
 
   private _sunapiClient: SunapiClientLike | null = null;
+
+  private _supportSIP = false;
+  private _callState: SipCallState = 'Idle';
+  private _testCallState: SipTestCallState = 'Idle';
+  private sipPollHandle: ReturnType<typeof setInterval> | null = null;
+  private earlyFireDetectionPollHandle: ReturnType<typeof setInterval> | null = null;
+  private earlyFireDetectionPollChannel: number | null = null;
+  // Poll overlap/staleness guards: a tick is skipped while the previous
+  // request is still in flight (a slow device would otherwise pile up
+  // concurrent requests and resolve them out of order), each start bumps a
+  // generation so a response landing after stop()/channel switch is dropped,
+  // and a failure is logged once per failure streak instead of every tick.
+  private sipPollInFlight = false;
+  private sipPollGeneration = 0;
+  private sipPollFailing = false;
+  private earlyFireDetectionPollInFlight = false;
+  private earlyFireDetectionPollGeneration = 0;
+  private earlyFireDetectionPollFailing = false;
+  private readonly xmlParser = new XmlParser();
+
+  get supportSIP(): boolean {
+    return this._supportSIP;
+  }
+  get callState(): SipCallState {
+    return this._callState;
+  }
+  get testCallState(): SipTestCallState {
+    return this._testCallState;
+  }
+
   private device: SunapiManagerDeviceInfo = {
     ClientIPAddress: '127.0.0.1',
     cameraIp: '',
@@ -246,6 +519,8 @@ export class SunapiManager {
   dettach(): void {
     this.debugLog.debug('dettach()');
     this._sunapiClient = null;
+    this.stopSipCallPolling();
+    this.stopEarlyFireDetectionPolling();
   }
 
   init(info: SunapiManagerDeviceInfo): Promise<unknown> {
@@ -297,7 +572,9 @@ export class SunapiManager {
           if (authInfo) {
             SunapiManager.digestCache.set(cacheKey, authInfo);
           }
-          resolve(unwrapResponse(response));
+          const attributes = unwrapResponse(response);
+          this.detectSipSupport(attributes);
+          resolve(attributes);
         },
         (error) => {
           SunapiManager.digestCache.delete(cacheKey);
@@ -576,6 +853,466 @@ export class SunapiManager {
       () => this.buildTimelineUri(`/stw-cgi/${CGI.AI_CGI}?msubmenu=${SUBMENU.RECORDING_AI_TIMELINE}&action=${ACTION.VIEW}`, fromDate, toDate, channelIdList, overlappedId, type, 'ClassType', 'Person'),
       'getTimeline'
     );
+  }
+
+  // ------------------------------------------------------------------
+  // SIP call support -- capability detection (init()), 500ms status
+  // polling, and call control. See SIP_STATE_CHANGE_EVENT's own doc
+  // comment for the event contract consumers listen for.
+  // ------------------------------------------------------------------
+
+  /** Called from `init()`'s own `attributes.cgi` success handler -- the
+   *  literal "InitSunapi" the SIP capability check is specified against.
+   *  `attributes` is whatever `unwrapResponse()` produced: a real parsed
+   *  JSON object on a modern device, or (despite the declared return type)
+   *  a raw XML *string* on a legacy-XML device -- `SunapiClient.ts`'s
+   *  `parseResponse()` doesn't parse XML at all, it only short-circuits
+   *  `xhr.response` straight through (see this repo's own MEMORY.md for the
+   *  full investigation). Handles both shapes:
+   *   - string (XML): `XmlParser.parseAttributeSection(xml, 'Network/Support/SIP')`,
+   *     the exact `group(Name)/category(Support)/attribute(SIP)` path a real
+   *     device's `attributes.cgi` XML uses (`AttributeService.ts`'s own
+   *     dead-but-already-correct `mAttributes.SIPSupport` parse agrees).
+   *   - object (JSON): no existing code in this repo documents the JSON
+   *     shape of a nested capability like this one, so both a flat `SIP` and
+   *     a flat `SIPSupport` key are checked (matching `mAttributes`' own
+   *     field name) -- unverified against a real JSON-firmware SIP device,
+   *     adjust the candidate key(s) here if it differs once tested.
+   *
+   *  Public (not private) since 2026-09-11: `init()` unconditionally builds
+   *  its own internal `SunapiClient` and issues `attributes.cgi` itself, so
+   *  a consumer whose device presents an untrusted TLS certificate and must
+   *  route every request through an external `SunapiClientLike` instead
+   *  (`attach()`, bypassing `init()` entirely -- see
+   *  `wisenet-camera-discovery`'s `nativeSunapiClient.ts`) never had any way
+   *  to trigger SIP detection at all, since this was the *only* call site.
+   *  Safe to call directly with that consumer's own already-resolved
+   *  `attributes.cgi` response: idempotent (`startSipCallPolling()`/
+   *  `stopSipCallPolling()` both are), and produces identical behavior to
+   *  `init()`'s own internal call given the same `attributes` shape. */
+  detectSipSupport(attributes: unknown): void {
+    let supported = false;
+    if (typeof attributes === 'string') {
+      supported = this.xmlParser.parseAttributeSection(attributes, 'Network/Support/SIP') === true;
+    } else if (typeof attributes === 'object' && attributes !== null) {
+      const record = attributes as Record<string, unknown>;
+      const candidate = record.SIP ?? record.SIPSupport;
+      supported = candidate === true || candidate === 'True' || candidate === 'true';
+    }
+    this._supportSIP = supported;
+    if (supported) {
+      this.startSipCallPolling();
+    } else {
+      this.stopSipCallPolling();
+    }
+  }
+
+  /** `/stw-cgi/network.cgi?msubmenu=sipcall&action=check` -- the real SIP
+   *  call's own state (`CallState`) and a separate device-side "test call"
+   *  feature's own result (`TestCallState`), both present on every response
+   *  (not mutually exclusive -- see `SIP_CALL_REQUEST`'s own doc comment). */
+  getSIPCallStatus(): Promise<unknown> {
+    return this.request(() => `/stw-cgi/${CGI.NETWORK_CGI}?msubmenu=${SUBMENU.SIP_CALL}&action=${ACTION.CHECK}`, 'getSIPCallStatus');
+  }
+
+  /** Sends the device's outgoing-call request (VMS = this app, calling out
+   *  to the configured SIP recipient). `stopSipCall()` is the one command
+   *  for both "refuse" (cancel while Ringing) and "disconnect" (end an
+   *  established Call) -- same wire command either way, per the SIP spec
+   *  this was written against. */
+  startSipCall(): Promise<unknown> {
+    return this.request(() => `/stw-cgi/${CGI.NETWORK_CGI}?msubmenu=${SUBMENU.SIP_CALL}&action=${ACTION.CONTROL}&CallRequest=${SIP_CALL_REQUEST.START}`, 'startSipCall');
+  }
+  stopSipCall(): Promise<unknown> {
+    return this.request(() => `/stw-cgi/${CGI.NETWORK_CGI}?msubmenu=${SUBMENU.SIP_CALL}&action=${ACTION.CONTROL}&CallRequest=${SIP_CALL_REQUEST.STOP}`, 'stopSipCall');
+  }
+
+  /** `/stw-cgi/eventsources.cgi?msubmenu=temperaturedifference&action=view&
+   *  Channel=<N>` -- the Temperature Difference rule engine's own configured
+   *  rules for channel `channel`. `channel` is **0-based**, matching
+   *  `attributes.cgi`'s own `channel number="N"` -- confirmed live against a
+   *  real device, notably *not* the 1-based UI channel number this class's
+   *  other query-param-taking methods (e.g. `getVideoProfile(channel)`) use.
+   *  A separate rule system from Box Temperature Detection's own ROI config
+   *  (confirmed by `attributes.cgi`'s independent
+   *  `MaxBoxTemperatureDetectionArea`/`MaxTemperatureDifferenceRule` limits,
+   *  and by each system having its own free-form `RuleName` vs. ROI
+   *  `AreaName` identifier space) -- each returned rule's `ruleName` is
+   *  joined against the live ONVIF `tns1:RuleEngine/Detection/
+   *  TemperatureDifference` event's own `RuleName` by the consuming side
+   *  (`RTSPOverWebSocket`), since that event carries no `ThresholdTemperature`
+   *  of its own. Requested directly by the user. Real response shape
+   *  confirmed live: `{ TemperatureDifference: [{ Channel, Enable, Rule: [{
+   *  RuleIndex, RuleName, Duration, ThresholdTemperature, Source: [...] }]
+   *  }] }` -- `TemperatureDifference` is an array because the endpoint's
+   *  shape is channel-list-shaped in general, but the `Channel=<N>` query
+   *  param scopes the response to exactly one entry in practice, so only
+   *  `[0]` is ever read. */
+  getTemperatureDifferenceRules(channel: number): Promise<TemperatureDifferenceRule[]> {
+    return this.request(
+      () => `/stw-cgi/${CGI.EVENTSOURCES_CGI}?msubmenu=${SUBMENU.TEMPERATURE_DIFFERENCE}&action=${ACTION.VIEW}&Channel=${channel}`,
+      'getTemperatureDifferenceRules',
+      {
+        extract: (data) => {
+          const channels = (data as { TemperatureDifference?: unknown }).TemperatureDifference;
+          const channelEntry = Array.isArray(channels) ? (channels[0] as Record<string, unknown> | undefined) : undefined;
+          const rules = channelEntry?.Rule;
+          if (!Array.isArray(rules)) {
+            return [];
+          }
+          const result: TemperatureDifferenceRule[] = [];
+          for (const rule of rules as Record<string, unknown>[]) {
+            const ruleName = rule.RuleName;
+            const thresholdTemperature = rule.ThresholdTemperature;
+            if (typeof ruleName !== 'string' || typeof thresholdTemperature !== 'number') {
+              continue;
+            }
+            result.push({
+              ruleIndex: typeof rule.RuleIndex === 'number' ? rule.RuleIndex : -1,
+              ruleName,
+              duration: typeof rule.Duration === 'number' ? rule.Duration : 0,
+              thresholdTemperature
+            });
+          }
+          return result;
+        }
+      }
+    );
+  }
+
+  /** `/stw-cgi/eventsources.cgi?msubmenu=boxtemperaturedetection&action=view&Channel=<N>`
+   *  -- requested directly by the user (REQ-PLY-134), with a real device
+   *  capture as proof:
+   *  ```json
+   *  { "BoxTemperatureDetection": [ { "Channel": 1, "Enable": true,
+   *      "ROIs": [ { "ROI": 1, "AreaName": "A", "PolygonCoordinates": [...] }, ... ] } ] }
+   *  ```
+   *  Same `Channel=<N>`-query-param-scopes-the-response shape as
+   *  `getTemperatureDifferenceRules()` above (only `[0]` is read), not
+   *  `getEarlyFireDetectionConfig()`'s no-`Channel=`-param/`findChannelEntry()`
+   *  shape -- this endpoint's URL, unlike Early Fire Detection's, does carry
+   *  `Channel=<N>` (confirmed by the user's own exact URL). `channel` is
+   *  passed through 0-based, matching every sibling method here
+   *  (`getTemperatureDifferenceRules`/`getEarlyFireDetectionConfig`) -- the
+   *  one real sample seen so far doesn't itself prove whether the device's
+   *  `eventsources.cgi` family is 0- or 1-based in absolute channel-number
+   *  terms, so this follows the already-shipped sibling convention rather
+   *  than guessing differently for just this one endpoint; adjust if a real
+   *  multi-channel capture disproves it. */
+  getBoxTemperatureDetectionConfig(channel: number): Promise<BoxTemperatureDetectionConfig | undefined> {
+    return this.request(
+      () => `/stw-cgi/${CGI.EVENTSOURCES_CGI}?msubmenu=${SUBMENU.BOX_TEMPERATURE_DETECTION}&action=${ACTION.VIEW}&Channel=${channel}`,
+      'getBoxTemperatureDetectionConfig',
+      {
+        extract: (data) => {
+          const channels = (data as { BoxTemperatureDetection?: unknown }).BoxTemperatureDetection;
+          const channelEntry = Array.isArray(channels) ? (channels[0] as Record<string, unknown> | undefined) : undefined;
+          if (channelEntry === undefined) {
+            return undefined;
+          }
+          const rois = Array.isArray(channelEntry.ROIs) ? (channelEntry.ROIs as Record<string, unknown>[]) : [];
+          return {
+            channel,
+            enable: channelEntry.Enable === true,
+            rois: rois.map(
+              (roi): BoxTemperatureDetectionRoi => ({
+                roiIndex: typeof roi.ROI === 'number' ? roi.ROI : -1,
+                areaName: typeof roi.AreaName === 'string' ? roi.AreaName : '',
+                coordinates: Array.isArray(roi.PolygonCoordinates)
+                  ? (roi.PolygonCoordinates as Record<string, unknown>[])
+                      .filter((point) => typeof point.x === 'number' && typeof point.y === 'number')
+                      .map((point) => ({ x: point.x as number, y: point.y as number }))
+                  : []
+              })
+            )
+          };
+        }
+      }
+    );
+  }
+
+  /** `/stw-cgi/eventsources.cgi?msubmenu=videoanalysis2&action=view&Channel=<N>`
+   *  (REQ-PLY-136, requested directly by the user with a real device capture
+   *  as proof), a real response shape:
+   *  ```json
+   *  { "VideoAnalysis": [ { "Channel": 1, "DetectionType": "MotionDetection",
+   *      "ObjectSizeByDetectionTypes": [...], "ROIs": [ { "ROI": 1, "Mode": "Inside",
+   *      "SensitivityLevel": 80, "ThresholdLevel": 5, "Coordinates": [...],
+   *      "HandoverIndex": 0, "Duration": 0 }, ... ] } ] }
+   *  ```
+   *  Same `Channel=<N>`-query-param-scopes-the-response shape as
+   *  `getBoxTemperatureDetectionConfig()` above, `channel` passed through
+   *  0-based for the same reason (follows the already-shipped sibling
+   *  convention). Unlike that method, this one filters `VideoAnalysis` by
+   *  `DetectionType === 'MotionDetection'` rather than reading `[0]` --
+   *  `msubmenu=videoanalysis2` is a shared endpoint across multiple
+   *  detection types on the same channel (the real capture's own entry
+   *  carries an explicit `DetectionType` field, unlike `boxtemperaturedetection`'s
+   *  single-purpose endpoint), so trusting array order rather than that field
+   *  would silently pick up a different detection type's ROIs on a device
+   *  that also has another `videoanalysis2`-family feature configured. */
+  getMotionDetectionConfig(channel: number): Promise<MotionDetectionConfig | undefined> {
+    return this.request(
+      () => `/stw-cgi/${CGI.EVENTSOURCES_CGI}?msubmenu=${SUBMENU.VIDEO_ANALYSIS2}&action=${ACTION.VIEW}&Channel=${channel}`,
+      'getMotionDetectionConfig',
+      {
+        extract: (data) => {
+          const entries = (data as { VideoAnalysis?: unknown }).VideoAnalysis;
+          const channelEntry = Array.isArray(entries)
+            ? (entries as Record<string, unknown>[]).find((entry) => entry.DetectionType === 'MotionDetection')
+            : undefined;
+          if (channelEntry === undefined) {
+            return undefined;
+          }
+          const rois = Array.isArray(channelEntry.ROIs) ? (channelEntry.ROIs as Record<string, unknown>[]) : [];
+          return {
+            channel,
+            rois: rois.map(
+              (roi): MotionDetectionRoi => ({
+                roiIndex: typeof roi.ROI === 'number' ? roi.ROI : -1,
+                coordinates: Array.isArray(roi.Coordinates)
+                  ? (roi.Coordinates as Record<string, unknown>[])
+                      .filter((point) => typeof point.x === 'number' && typeof point.y === 'number')
+                      .map((point) => ({ x: point.x as number, y: point.y as number }))
+                  : []
+              })
+            )
+          };
+        }
+      }
+    );
+  }
+
+  /** `/stw-cgi/eventsources.cgi?msubmenu=earlyfiredetection&action=view` --
+   *  requested directly by the user, exactly as given (no `Channel=` query
+   *  param; see `findChannelEntry()`'s own doc comment for why). Returns
+   *  `undefined` if the device's response doesn't include `channel` at all
+   *  (e.g. the device has no Early Fire Detection support, or reports a
+   *  different channel set than expected). */
+  getEarlyFireDetectionConfig(channel: number): Promise<EarlyFireDetectionConfig | undefined> {
+    return this.request(
+      () => `/stw-cgi/${CGI.EVENTSOURCES_CGI}?msubmenu=${SUBMENU.EARLY_FIRE_DETECTION}&action=${ACTION.VIEW}`,
+      'getEarlyFireDetectionConfig',
+      {
+        extract: (data) => {
+          const entry = findChannelEntry((data as { EarlyFireDetection?: unknown }).EarlyFireDetection, channel);
+          if (entry === undefined) {
+            return undefined;
+          }
+          const rules = Array.isArray(entry.Rule) ? (entry.Rule as Record<string, unknown>[]) : [];
+          return {
+            channel,
+            enable: entry.Enable === true,
+            sensitivity: typeof entry.Sensitivity === 'number' ? entry.Sensitivity : 0,
+            rules: rules.map(
+              (rule): EarlyFireDetectionRule => ({
+                ruleIndex: typeof rule.RuleIndex === 'number' ? rule.RuleIndex : -1,
+                ruleName: typeof rule.RuleName === 'string' ? rule.RuleName : '',
+                duration: typeof rule.Duration === 'number' ? rule.Duration : 0,
+                detectionDistance: typeof rule.DetectionDistance === 'number' ? rule.DetectionDistance : 0,
+                temperatureOffsetEnable: rule.TemperatureOffsetEnable === true,
+                temperatureOffset: typeof rule.TemperatureOffset === 'number' ? rule.TemperatureOffset : 0,
+                thresholdTemperatureEnable: rule.ThresholdTemperatureEnable === true,
+                thresholdTemperature: typeof rule.ThresholdTemperature === 'number' ? rule.ThresholdTemperature : 0,
+                detectSmokeEnable: rule.DetectSmokeEnable === true,
+                coordinates: Array.isArray(rule.Coordinates)
+                  ? (rule.Coordinates as Record<string, unknown>[])
+                      .filter((point) => typeof point.x === 'number' && typeof point.y === 'number')
+                      .map((point) => ({ x: point.x as number, y: point.y as number }))
+                  : []
+              })
+            )
+          };
+        }
+      }
+    );
+  }
+
+  /** `/stw-cgi/eventsources.cgi?msubmenu=earlyfiredetectionoptions&action=view`
+   *  -- same no-`Channel=`-param shape as `getEarlyFireDetectionConfig()`
+   *  above, requested directly by the user. */
+  getEarlyFireDetectionOptions(channel: number): Promise<EarlyFireDetectionOptionsConfig | undefined> {
+    return this.request(
+      () => `/stw-cgi/${CGI.EVENTSOURCES_CGI}?msubmenu=${SUBMENU.EARLY_FIRE_DETECTION_OPTIONS}&action=${ACTION.VIEW}`,
+      'getEarlyFireDetectionOptions',
+      {
+        extract: (data) => {
+          const entry = findChannelEntry((data as { EarlyFireDetectionOptions?: unknown }).EarlyFireDetectionOptions, channel);
+          if (entry === undefined) {
+            return undefined;
+          }
+          const toRange = (value: unknown): EarlyFireDetectionTemperatureRange => {
+            const record = (value ?? {}) as Record<string, unknown>;
+            return { min: typeof record.Min === 'number' ? record.Min : 0, max: typeof record.Max === 'number' ? record.Max : 0 };
+          };
+          const temperature = (entry.Temperature ?? {}) as Record<string, unknown>;
+          const temperatureOffset = (entry.TemperatureOffset ?? {}) as Record<string, unknown>;
+          return {
+            channel,
+            temperatureUnit: typeof entry.TemperatureUnit === 'string' ? entry.TemperatureUnit : 'Celsius',
+            temperature: { celsius: toRange(temperature.Celsius), fahrenheit: toRange(temperature.Fahrenheit) },
+            temperatureOffset: { celsius: toRange(temperatureOffset.Celsius), fahrenheit: toRange(temperatureOffset.Fahrenheit) }
+          };
+        }
+      }
+    );
+  }
+
+  /** `/stw-cgi/eventsources.cgi?msubmenu=earlyfiredetection&action=check&
+   *  Channel=<N>` -- the live temperature reading per configured rule,
+   *  requested directly by the user. Not exposed publicly on its own; only
+   *  `startEarlyFireDetectionPolling()` below calls it. */
+  private getEarlyFireDetectionCheck(channel: number): Promise<EarlyFireDetectionReadingEventDetail> {
+    return this.request(
+      () => `/stw-cgi/${CGI.EVENTSOURCES_CGI}?msubmenu=${SUBMENU.EARLY_FIRE_DETECTION}&action=${ACTION.CHECK}&Channel=${channel}`,
+      'getEarlyFireDetectionCheck',
+      {
+        extract: (data) => {
+          const entry = findChannelEntry((data as { EarlyFireDetection?: unknown }).EarlyFireDetection, channel);
+          const rules = entry !== undefined && Array.isArray(entry.Rule) ? (entry.Rule as Record<string, unknown>[]) : [];
+          const temperatureUnit = typeof entry?.TemperatureUnit === 'string' ? entry.TemperatureUnit : undefined;
+          const readings: EarlyFireDetectionReading[] = [];
+          for (const rule of rules) {
+            if (typeof rule.RuleIndex !== 'number') continue;
+            readings.push({
+              ruleIndex: rule.RuleIndex,
+              ruleName: typeof rule.RuleName === 'string' ? rule.RuleName : '',
+              avgTemperature: typeof rule.AvgTemperature === 'number' ? rule.AvgTemperature : 0,
+              minTemperature: typeof rule.MinTemperature === 'number' ? rule.MinTemperature : 0,
+              maxTemperature: typeof rule.MaxTemperature === 'number' ? rule.MaxTemperature : 0,
+              temperatureUnit
+            });
+          }
+          return { channel, temperatureUnit, readings };
+        }
+      }
+    );
+  }
+
+  /** Starts polling `action=check` every `EARLY_FIRE_DETECTION_POLL_INTERVAL_MS`
+   *  (1s, requested directly by the user) for `channel`, dispatching
+   *  `EARLY_FIRE_DETECTION_READING_EVENT` on every successful tick -- see
+   *  that const's own doc comment for why (unlike SIP polling) this doesn't
+   *  suppress unchanged values. Restarts the interval if `channel` differs
+   *  from whatever was already being polled (switching the connected
+   *  channel while Show is on); a repeated call for the *same* channel is a
+   *  no-op, same idempotency contract as `startSipCallPolling()`. */
+  startEarlyFireDetectionPolling(channel: number): void {
+    if (this.earlyFireDetectionPollHandle !== null && this.earlyFireDetectionPollChannel === channel) {
+      return;
+    }
+    this.stopEarlyFireDetectionPolling();
+    this.earlyFireDetectionPollChannel = channel;
+    const generation = this.earlyFireDetectionPollGeneration;
+    this.earlyFireDetectionPollHandle = setInterval(() => {
+      if (this.earlyFireDetectionPollInFlight) {
+        return;
+      }
+      this.earlyFireDetectionPollInFlight = true;
+      this.getEarlyFireDetectionCheck(channel)
+        .then((detail) => {
+          if (generation !== this.earlyFireDetectionPollGeneration) {
+            return;
+          }
+          this.earlyFireDetectionPollFailing = false;
+          this.dispatchEvent(new CustomEvent<EarlyFireDetectionReadingEventDetail>(EARLY_FIRE_DETECTION_READING_EVENT, { detail }));
+        })
+        .catch((error) => {
+          if (generation !== this.earlyFireDetectionPollGeneration || this.earlyFireDetectionPollFailing) {
+            return;
+          }
+          this.earlyFireDetectionPollFailing = true;
+          // Real error, not a debug trace -- same reasoning as
+          // startSipCallPolling()'s own catch block. Logged once per
+          // failure streak (reset by the next success).
+          console.error('[SunapiManager] earlyfiredetection check poll failed', error);
+        })
+        .finally(() => {
+          if (generation === this.earlyFireDetectionPollGeneration) {
+            this.earlyFireDetectionPollInFlight = false;
+          }
+        });
+    }, EARLY_FIRE_DETECTION_POLL_INTERVAL_MS);
+  }
+
+  stopEarlyFireDetectionPolling(): void {
+    if (this.earlyFireDetectionPollHandle !== null) {
+      clearInterval(this.earlyFireDetectionPollHandle);
+      this.earlyFireDetectionPollHandle = null;
+    }
+    this.earlyFireDetectionPollChannel = null;
+    this.earlyFireDetectionPollGeneration++;
+    this.earlyFireDetectionPollInFlight = false;
+    this.earlyFireDetectionPollFailing = false;
+  }
+
+  /** Idempotent -- a second call while already polling is a no-op, so
+   *  `detectSipSupport()` can call this unconditionally on every `init()`
+   *  without doubling up the interval. */
+  private startSipCallPolling(): void {
+    if (this.sipPollHandle !== null) {
+      return;
+    }
+    const generation = this.sipPollGeneration;
+    this.sipPollHandle = setInterval(() => {
+      if (this.sipPollInFlight) {
+        return;
+      }
+      this.sipPollInFlight = true;
+      this.getSIPCallStatus()
+        .then((response) => {
+          if (generation !== this.sipPollGeneration) {
+            return;
+          }
+          this.sipPollFailing = false;
+          const data = response as { CallState?: SipCallState; TestCallState?: SipTestCallState };
+          const nextCallState = data.CallState ?? 'Idle';
+          const nextTestCallState = data.TestCallState ?? 'Idle';
+          if (nextCallState === this._callState && nextTestCallState === this._testCallState) {
+            return;
+          }
+          this._callState = nextCallState;
+          this._testCallState = nextTestCallState;
+          this.dispatchEvent(
+            new CustomEvent<SipStateChangeEventDetail>(SIP_STATE_CHANGE_EVENT, {
+              detail: { supportSIP: this._supportSIP, callState: this._callState, testCallState: this._testCallState }
+            })
+          );
+        })
+        .catch((error) => {
+          // Real error, not a debug trace -- matches this codebase's convention
+          // (see AttributeService.ts's raw console.error calls) of always
+          // surfacing actual request failures regardless of the gated `debug`
+          // config. Previously routed through `this.debugLog.debug(...)`, which
+          // is a no-op unless a consumer explicitly opts into
+          // `debug: { network: true, level: 'debug' }` -- so every sipcall
+          // status-poll failure (401, network error, device not actually
+          // supporting the endpoint despite `Network/Support/SIP`, etc.) was
+          // completely silent, indistinguishable from the poll simply reporting
+          // no change. Logged once per failure streak (reset by the next
+          // success) so an unreachable device doesn't log twice a second.
+          if (generation !== this.sipPollGeneration || this.sipPollFailing) {
+            return;
+          }
+          this.sipPollFailing = true;
+          console.error('[SunapiManager] sipcall status poll failed', error);
+        })
+        .finally(() => {
+          if (generation === this.sipPollGeneration) {
+            this.sipPollInFlight = false;
+          }
+        });
+    }, SIP_POLL_INTERVAL_MS);
+  }
+
+  private stopSipCallPolling(): void {
+    if (this.sipPollHandle !== null) {
+      clearInterval(this.sipPollHandle);
+      this.sipPollHandle = null;
+    }
+    this.sipPollGeneration++;
+    this.sipPollInFlight = false;
+    this.sipPollFailing = false;
   }
 
   private buildTimelineUri(

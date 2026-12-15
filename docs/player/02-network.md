@@ -3,7 +3,7 @@
 *Per-class reference for `src/player/network`: RTSP-over-WebSocket signaling, transport, and the SUNAPI HTTP
 client, with concrete method behavior, wire framing, and RFC citations.*
 
-**Version:** 1.1.1 · **Author:** Youngho Kim
+**Version:** 1.1.5 · **Author:** Youngho Kim
 
 **History**
 
@@ -24,6 +24,10 @@ client, with concrete method behavior, wire framing, and RFC citations.*
 | 2026-09-07 | Found and fixed a real regression the above `Qop`-independence fix introduced for `RtspClient.ts`'s SUNAPI-delegated digest path specifically: a device's own `digestauth` helper endpoint doesn't necessarily honor the `Qop`/`Nc`/`Cnonce` hints it's given, and two real devices were confirmed live to disagree on this (one honors them, one silently doesn't) — new `resolveDigestHashType()`/`computeDigestResponseCandidates()` exports on `DigestGenerator.ts` let `RtspClient.ts` detect, per response, which formula a given device's endpoint actually used and shape the final `Authorization` header to match, rather than assuming either universally. Also fixed, unrelated pre-existing bug found along the way: `src/index.html`'s "Connect via SUNAPI Manager" flow set `.username` but never `.password` on the player element after a successful SUNAPI login, so every RTSP-level digest retry silently used an empty password. See `MEMORY.md` for the full live-verification trace (real MD5 hashes computed by hand and compared against both real devices' actual responses). |
 | 2026-09-07 | `SunapiClient.ts` (SUNAPI REST digest auth — a separate code path from the RTSP-side rewrite two rows above) rewritten for real RFC 7616 compliance, requested directly by the user: was still genuinely RFC 2617-only, with its own independent instance of the exact "unconditional qop" bug the RTSP-side entry above already found and fixed once — hashing the literal string `"null"` in place of `qop` for any qop-less challenge, never noticed here only because no caller had hit one yet. `formulateResponse` gained an `algorithm` parameter and MD5/SHA-256 selection via `DigestGenerator.ts`'s exported `resolveDigestHashType()` (previously hardcoded MD5), and now only uses the qop-based response formula when `qop` is actually present. `buildDigestAuthHeader` now emits `algorithm=`/`opaque=` (the latter parsed into `DigestCache` all along but never actually sent — a real compliance gap independent of the qop bug) and only emits `cnonce`/`nc`/`qop` together when `qop` is present. `getAuthInfoInWwwAuthenticate`'s own hand-rolled comma-split challenge parser is replaced with a call to `DigestGenerator.ts`'s `parseWWWAuthenticate()` (the same parser `RtspClient.ts` already uses), fixing two more bugs as a side effect: `algorithm` was never parsed at all, and a challenge's `qop` value legitimately containing a comma (`qop="auth,auth-int"`, RFC 7616 §3.3, one quoted value) broke the naive `split(',')`. `DigestCache` gained an `algorithm: string | null` field. Not yet live-verified against a real device on either new branch (qop-less, SHA-256) — only the unchanged qop-based-MD5 path, already exercised by every successful SUNAPI login elsewhere in this History, is confirmed; see `01-elements-interface-exceptions.md`'s matching Player/React History if a live SUNAPI login flow is what surfaced the need for this. |
 | 2026-09-08 | **Correction to this file's earlier same-day entry above** ("Fix a memory leak: `clearTransport()` now sets `transport.autoconnection = false`..."): that fix was placed in the wrong method and had to be reverted the same day after the user reported playback simply stopped and never resumed. `clearTransport()` is invoked synchronously *from within* `Transport.OnClose()`'s own `connectionCallback('close'/'error', ...)` dispatch (`connectionCbFunc`'s `'close'`/`'error'` branches, see below) as part of the legitimate, intentional network-drop auto-reconnect flow — disarming `autoconnection` there ran *before* that same `OnClose()` call reached its own `if (this.autoconnection) setTimeout(() => this.Connect(), 500)` reconnect-scheduling code a few lines later in the same call stack, so it permanently disarmed the retry any time `clearTransport()` happened to run mid-drop, breaking automatic recovery entirely. The original leak (a zombie reconnect surviving a caller-initiated `Disconnect()`/graceful `TEARDOWN`) was real and is now fixed correctly in `Disconnect()` itself instead — the one call site that unambiguously means "the caller wants this session to end," never invoked from the auto-reconnect path. `clearTransport()` itself no longer touches `autoconnection` at all. See the `Method Analysis` entries above (now corrected in place, per this doc's own convention of keeping Method Analysis current while History stays append-only) and `MEMORY.md` for the full incident writeup. |
+| 2026-09-10 | `SunapiManager` gained SIP call support, requested directly by the user (`wisenet-camera-discovery`'s consuming side spec'd a full Call/Ringing/Refuse/Disconnect UI against it): the class now `extends EventTarget`, `init()`'s existing `attributes.cgi` success handler additionally calls a new private `detectSipSupport(attributes)` (checks `Network/Support/SIP` via `XmlParser.parseAttributeSection()` for the XML-response case, a flat `SIP`/`SIPSupport` key for the JSON-response case — the JSON shape is unverified against a real device, flagged in that method's own doc comment), and if supported, starts a 500ms `getSIPCallStatus()` poll (`network.cgi?msubmenu=sipcall&action=check`) that dispatches a new `sipstatechange` `CustomEvent` (`{supportSIP, callState, testCallState}`) whenever either value actually changes from the previous poll — not on every tick. New `startSipCall()`/`stopSipCall()` (`network.cgi?msubmenu=sipcall&action=control&CallRequest=StartVMS`/`StopVMS`) follow the class's existing per-endpoint `request()`-wrapper pattern; `stopSipCall()` is the one method for both "refuse" and "disconnect" (same wire command either way). Polling is idempotent to start (`detectSipSupport()` can call it unconditionally on every `init()`) and is torn down from the existing `dettach()`. See `Method Analysis` below for the full detail and `MEMORY.md` for a real gotcha this surfaced on the consuming side (the very first poll after a fresh `supportSIP` detection produces no event, since both `CallState`/`TestCallState` start at their own default `'Idle'` — a consumer's initial UI flip can't rely on `sipstatechange` alone). |
+| 2026-09-11 | Fix `startSipCallPolling()` silently swallowing every `getSIPCallStatus()` (`network.cgi?msubmenu=sipcall&action=check`) failure: reported from the `wisenet-camera-discovery` extension side as "action=check 처리가 안되고 있습니다" (the endpoint doesn't seem to be handled at all) — with zero console output either way, a failing poll was indistinguishable from a healthy one that just hadn't seen a state change yet. The `.catch()` routed through `this.debugLog.debug(...)`, gated off by default (a consumer must opt into `debug: { network: true, level: 'debug' }`, and even then `'debug'`-level calls are below the default `'warning'` log-level threshold) — inconsistent with this codebase's own convention of raw, always-on `console.error(...)` for genuine request failures (see `AttributeService.ts`'s calls, explicitly called out as untouched in the 2026-09-04 gating entry above). Now `console.error('[SunapiManager] sipcall status poll failed', error)` unconditionally, so a stale digest nonce / 401 / the device not actually implementing the endpoint despite reporting `Network/Support/SIP` true / a network error all become visible in devtools without any debug config. See `MEMORY.md` for the investigation. |
+| 2026-09-15 | Added `getTemperatureDifferenceRules(channel)` (`/stw-cgi/eventsources.cgi?msubmenu=temperaturedifference&action=view&Channel=<N>`, `channel` 0-based), requested directly by the user, for the new Temperature Difference context-menu row (see `docs/player/10-onvif-metadata-overlay.md`). A one-shot rule-catalog fetch, not a poll — `RTSPOverWebSocket` joins its `RuleName`/`ThresholdTemperature` entries against live ONVIF `RuleName`/`State` events itself. |
+| 2026-09-11 | Found the actual root cause of the same "action=check 처리가 안되고 있습니다" report after the fix above surfaced no console error at all: `detectSipSupport(attributes)` was **private**, callable only from `init()`'s own `attributes.cgi` success handler — but `init()` unconditionally constructs its own internal `SunapiClient` and issues that `attributes.cgi` GET itself, so a consumer that instead `attach()`es an external `SunapiClientLike` (bypassing `init()` entirely — e.g. a device with an untrusted TLS certificate routed through a native-messaging proxy, `wisenet-camera-discovery`'s `nativeSunapiClient.ts`) never has SIP detection run at all: `_supportSIP` stays permanently `false`, `startSipCallPolling()` never starts, and `action=check` is never sent, with no error to show for it since nothing ever tried. Live-confirmed against a real device on this exact path: `attributes.cgi`'s XML correctly reports `Network/Support/SIP` as `True`, but the consumer's own console log showed the SUNAPI request sequence jumping straight from `attributes.cgi` to `getclientip`/`deviceinfo`/`videosource`/etc. with no `sipcall` request ever appearing. Fixed by making `detectSipSupport()` public so such a consumer can call it directly with its own already-resolved `attributes.cgi` response (idempotent, identical behavior to `init()`'s internal call) — see `MEMORY.md` for the full trace and the consuming-side fix in `wisenet-camera-discovery`. |
 
 ---
 
@@ -957,7 +961,9 @@ client) can supply a device-computed digest response for the *RTSP* challenge in
 ## `SunapiManager` (`src/player/network/http/SunapiManager.ts`)
 
 Ported from the legacy player's `Network/http/sunapiManager` — a thin promise-wrapping facade
-over `SunapiClient`, exposing one method per SUNAPI endpoint.
+over `SunapiClient`, exposing one method per SUNAPI endpoint. **As of 2026-09-10, also
+`extends EventTarget`** — the class's first push/event mechanism, added specifically for SIP call
+support (below); every other method here stays purely request/response.
 
 ### Structure
 
@@ -982,6 +988,14 @@ over `SunapiClient`, exposing one method per SUNAPI endpoint.
   first. See `init()` below for how it's read/written, and `SunapiClient`'s Call Stack section for
   *why* this exists (the CORS-preflight-doubling consequence of a fresh, unseeded digest
   handshake).
+- **SIP call support fields** (new, 2026-09-10): `_supportSIP: boolean` (public `supportSIP`
+  getter), `_callState: SipCallState` (`'Idle'|'Ringing'|'Call'|'None'`, public `callState`
+  getter), `_testCallState: SipTestCallState` (`'Idle'|'Trying'|'Success'|'Failure'`, public
+  `testCallState` getter), `sipPollHandle: ReturnType<typeof setInterval> | null`, and a
+  `private readonly xmlParser = new XmlParser()` instance used only by `detectSipSupport()`.
+  `SIP_STATE_CHANGE_EVENT = 'sipstatechange'` and the `SipStateChangeEventDetail` shape are
+  exported from this module (and re-exported from `network/index.ts`) for consumers to type their
+  own listener against.
 
 ### Method Analysis
 
@@ -1059,6 +1073,62 @@ over `SunapiClient`, exposing one method per SUNAPI endpoint.
 - `buildTimelineUri(...)` (private) — shared URI builder for `getTimeline`/`getAITimeline`,
   including camera-specific date reformatting (`T`/`Z` stripped from ISO timestamps) and
   `Type`/`ClassType` query parameters.
+- **SIP call support** (new, 2026-09-10) — capability detection (`init()`), 500ms status polling,
+  and call control:
+  - `detectSipSupport(attributes)` (public since 2026-09-11, was private — see History) — called
+    from `init()`'s own `attributes.cgi` success handler, right before it resolves. `attributes` is whatever `unwrapResponse()` produced: a real
+    parsed JSON object on a modern device, or (despite the declared return type) a raw XML
+    **string** on a legacy-XML device — `SunapiClient.parseResponse()` doesn't parse XML at all
+    (see that class's section above); handles both: a string is passed to
+    `xmlParser.parseAttributeSection(attributes, 'Network/Support/SIP')` (the exact
+    `group(Name)/category(Support)/attribute(SIP)` path a real device's XML uses —
+    `AttributeService.ts`'s own dead-but-already-correct `mAttributes.SIPSupport` parse agrees); an
+    object checks `record.SIP ?? record.SIPSupport` against `true`/`'True'`/`'true'` — **no
+    existing code in this repo documented the JSON shape of a nested capability like this one
+    before now, so this candidate-key list is unverified against a real JSON-firmware SIP device**.
+    Sets `_supportSIP` and starts (`true`) or stops (`false`) the poll below. Does **not** itself
+    dispatch `sipstatechange` — only the poll does, and only on an actual state change (see
+    `startSipCallPolling()`) — so a consumer's very first render after `supportSIP` becomes `true`
+    can't rely on the event alone; see `MEMORY.md`.
+  - `getSIPCallStatus()` — `request()` call to
+    `/stw-cgi/network.cgi?msubmenu=sipcall&action=check`. Returns the real call's own state
+    (`CallState`) and a separate device-side "test call" feature's result (`TestCallState`), both
+    present on every response (not mutually exclusive).
+  - `startSipCall()` / `stopSipCall()` — `request()` calls to
+    `/stw-cgi/network.cgi?msubmenu=sipcall&action=control&CallRequest=StartVMS`/`StopVMS`.
+    `startSipCall()` sends the device's outgoing-call request (VMS = this app, calling out to the
+    configured SIP recipient); `stopSipCall()` is the *one* command for both "refuse" (cancel while
+    Ringing) and "disconnect" (end an established Call) — same wire command either way, per the SIP
+    spec this was written against.
+  - `startSipCallPolling()` (private) — idempotent (`sipPollHandle !== null` is a no-op), so
+    `detectSipSupport()` can call it unconditionally on every `init()` without doubling the
+    interval up. `setInterval(..., 500)` calling `getSIPCallStatus()`; on each response, compares
+    `CallState`/`TestCallState` (defaulting either to `'Idle'` if the field is missing) against the
+    last-seen values and, only on an actual change, updates `_callState`/`_testCallState` and
+    dispatches `sipstatechange` (`detail: {supportSIP, callState, testCallState}`). Poll failures
+    are never thrown/rejected anywhere a caller would see them — the `.catch()` instead calls raw
+    `console.error('[SunapiManager] sipcall status poll failed', error)` unconditionally (fixed
+    2026-09-11, see History: originally routed through the gated `this.debugLog.debug(...)`, a
+    no-op unless a consumer opts into `debug: { network: true, level: 'debug' }`, so every poll
+    failure — a stale/expired digest nonce, the device not actually implementing the endpoint
+    despite reporting `Network/Support/SIP` true, a transient network error — was completely
+    silent and indistinguishable from "no change yet").
+  - `stopSipCallPolling()` (private) — clears the interval if set; called from both
+    `detectSipSupport(false)` and the existing `dettach()`, so a session teardown can't leak the
+    interval.
+- **Temperature Difference rule catalog** (new, 2026-09-15, requested directly by the user, see
+  `docs/player/10-onvif-metadata-overlay.md` for the full feature writeup) —
+  `getTemperatureDifferenceRules(channel)`: a `request()` call to
+  `/stw-cgi/eventsources.cgi?msubmenu=temperaturedifference&action=view&Channel=<N>`, `channel`
+  **0-based** (matching `attributes.cgi`'s own numbering — confirmed live to be the *same* index
+  `BoxTemperatureDetection`'s own per-channel flag uses, notably not the 1-based UI channel number
+  most other per-channel methods in this class take). Confirmed live response shape:
+  `{ TemperatureDifference: [{ Channel, Enable, Rule: [{ RuleIndex, RuleName, Duration,
+  ThresholdTemperature, Source: [...] }] }] }` — `extract()` reads `[0].Rule`, mapping each entry to
+  a `TemperatureDifferenceRule` (skipping any entry missing `RuleName`/`ThresholdTemperature`). This
+  method has no polling/event-dispatch of its own (unlike SIP call above) — it's a one-shot catalog
+  fetch; the consuming side (`RTSPOverWebSocket`) joins it against live ONVIF `RuleName`/`State`
+  events itself.
 
 ### Call Stack
 
