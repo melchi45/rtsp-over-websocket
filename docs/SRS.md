@@ -9,6 +9,7 @@ test cases.*
 
 | Date | Change |
 | --- | --- |
+| 2026-12-16 | Added REQ-PLY-148 — real bug fix, requested by the wisenet-camera-discovery user: `iframe` turned itself ON for every attribute change, so `iframe = false` and `removeAttribute('iframe')` could never turn I-frame-only off. |
 | 2026-09-17 | Added REQ-PLY-147 — real bug fix, reported directly by the user: the Motion Detection ROI "ROI N" label sits above the box's top-left corner via a static `translateY(-100%)`, which pushed it past the overlay container's own top edge (outside the visible video) whenever the ROI itself was at or near the very top of the frame. Now flips to sit below/overlapping the box's top edge instead, below `LABEL_MIN_TOP_MARGIN_PX` of clearance — the same flip REQ-PLY-140 already applies to object labels. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
 | 2026-09-17 | Added REQ-PLY-146 — requested directly by the user: "Motion Detection의 Roi 영역 테두리가 모던하지 못합니다" (the ROI border doesn't look modern). Purely visual restyle of REQ-PLY-136/137/138/139's ROI overlay — thinner 2px border (was 4px) with rounded corners for Rectangle mode, a cyan/red glowing accent palette (was flat gray/red) using `box-shadow` for the rect and `filter: drop-shadow` for the Polygon ring (so the glow follows the ring's own clipped shape), an eased `ease-in-out` pulse (was a hard `step-start` blink), and a small color-coded status dot on the ROI label via `::before`. No rendering-technique or data-model change. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
 | 2026-09-16 | Added REQ-PLY-145 — real bug fix, reported directly by the user with a screenshot: Motion Detection/Fire Detection/Digital Input/Relay/Audio Detection each computed an independent bottom-of-video label row, so simultaneous visibility rendered them on top of each other. Merged into one shared, `flex-wrap`-laid-out label row/pool; each type's own switch now only decides inclusion in the combined list, so every switch's `onChange` and `stop()` must now unconditionally re-render. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
@@ -89,7 +90,7 @@ Full diagrams: [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md).
 | `profile` / `profile_number` | string / integer | REQ-PLY-012: mutually exclusive — setting one clears the other. Wrong type MUST throw (code `0x0414`) |
 | `device` | `camera` \| other | REQ-PLY-013: selects device-type-specific URI building in the RTSP client; defaults to `camera` |
 | `username` / `password` | string | REQ-PLY-014: RTSP-over-WebSocket digest credentials |
-| `iframe`, `controls`, `multicast` | boolean-presence | REQ-PLY-015: presence-only flags |
+| `iframe`, `controls`, `multicast` | boolean-presence | REQ-PLY-015: presence-only flags (`iframe`: REQ-PLY-148) |
 | `width` / `height` | number/string | REQ-PLY-016: forwarded to the underlying canvas/video element |
 | `mode` | `live` \| `playback` | REQ-PLY-017: sets `playType`; any other value MUST throw (code `0x0412`) |
 | `proxy`, `port`, `secure`/`https` | string / boolean-ish | REQ-PLY-018: connection routing; `secure`/`https` both toggle the same internal flag |
@@ -664,6 +665,14 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   clip. The active-state blink MUST use an eased `ease-in-out` animation (not the previous hard
   `step-start` on/off flicker), and the bottom ROI label MUST show a small color-coded status dot
   (`::before`) that switches from cyan to red together with the ROI's own active state.
+- **REQ-PLY-148** *(added 2026-12-16)*: Real bug fix: the `iframe` attribute MUST be read as a boolean —
+  present-and-empty or `"true"` is on; `"false"`, any other value, or a removed attribute is off
+  (`util/booleanAttribute.ts` `parseBooleanAttribute()`, same rule `controls`/`secure` already used), both
+  in `attributeChangedCallback` and at connect. Previously any change set it on, so the `iframe = false`
+  setter (which writes `"false"`) and `removeAttribute('iframe')` turned I-frame-only ON. It still takes
+  effect at the next `play()`, as the RTSP URL's `iframe` query parameter. `multicast` keeps the old
+  presence-only behavior (unchanged, not requested).
+
 - **REQ-PLY-147** *(added 2026-09-17)*: Real bug fix, reported directly by the user: the Motion
   Detection ROI's "ROI N" label MUST NOT render outside the video's own visible bounds. The label
   previously sat above the ROI box's top-left corner via a static `translateY(-100%)` regardless of the

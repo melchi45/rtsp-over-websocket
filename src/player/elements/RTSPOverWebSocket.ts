@@ -45,6 +45,7 @@ import { createSwitch, type SwitchController } from '../components/ui/switch/Swi
 import { FISHEYE_DEWARP_MODES, resolveFisheyeOptions, type FisheyeDewarpMode, type FisheyeOptions, type ResolvedFisheyeOptions } from '../util/fisheyeDewarp';
 import { FisheyeDewarpView, type FisheyeDewarpSource } from '../util/FisheyeDewarpView';
 import { parseDebugAttribute, validateDebugConfig, type DebugConfig } from '../util/debugLog';
+import { parseBooleanAttribute } from '../util/booleanAttribute';
 
 /**
  * Re-punctuates a `YYYYMMDDHHMMSS` compact timestamp (the digit-only shape
@@ -827,7 +828,9 @@ export class RTSPOverWebSocket extends HTMLElement {
         break;
       }
       case 'iframe': {
-        this._iframe = true;
+        // Was `= true` for every change, so `iframe = false` (which writes "false") and removeAttribute()
+        // turned I-frame-only ON instead of off. Applies from the next play() (it's an RTSP URL parameter).
+        this._iframe = parseBooleanAttribute(newValue);
         break;
       }
       case 'controls': {
@@ -1187,7 +1190,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       }
 
       if (this.getAttribute('iframe') !== null) {
-        this._iframe = true;
+        this._iframe = parseBooleanAttribute(this.getAttribute('iframe'));
       }
 
       if (this.getAttribute('secure') !== null) {
