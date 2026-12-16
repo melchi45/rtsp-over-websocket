@@ -7908,3 +7908,11 @@ fisheye cameras, with Original / Dewarp / Panorama / Double Panorama / Quad / Ro
   copy per frame for all users, fisheye or not).
 - **SUNAPI gives no FOV/projection** (only `FisheyeLens` support, `LensModel` code, `CameraPosition`), so
   the host has to supply the lens; the camera-discovery app keeps a verified-only model table.
+
+## `iframe` attribute could not be turned off (2026-12-16)
+
+Found from the wisenet-camera-discovery side (its I Frame Only checkbox): `attributeChangedCallback`'s
+`case 'iframe'` set `_iframe = true` for every change, so the `iframe = false` setter (writes `"false"`) and
+`removeAttribute('iframe')` both turned it ON (REQ-PLY-148). Now parsed by `util/booleanAttribute.ts` like
+`controls`/`secure`. It is an RTSP URL parameter (`?iframe`), so it applies only from the next `play()` —
+the host restarts a running session itself. `multicast` has the same presence-only pattern; left as is.
