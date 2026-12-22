@@ -194,6 +194,10 @@ export class RTSPOverWebSocket extends HTMLElement {
   private _readyState: (typeof RTSPOverWebSocketPlayState)[keyof typeof RTSPOverWebSocketPlayState] = RTSPOverWebSocketPlayState.STOPPED;
   private _currentTimestamp: string | null = null;
   private _localTimestamp: string | null = null;
+  // Issue #7: set by stop(), cleared by play() and by the PLAYING transitions. While set, timestamps
+  // that are still delivered from the stopped session are dropped, so they cannot refill
+  // `_localTimestamp` (the resume position generateRTSPURL() prefers to `startTime`).
+  private _timestampsSuspended = false;
   private _sessionKey: string | null = null;
   private _source: string | null = null;
   private _autoplay: boolean | null = null;
@@ -5303,6 +5307,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       case '0x0000': {
         if (error.currentState === 'Play' || error.currentState === 'Playing' || error.currentState === 'Resume') {
           this._readyState = RTSPOverWebSocketPlayState.PLAYING;
+          this._timestampsSuspended = false; // issue #7
           const snapshotElement = document.getElementById('snapshot');
           if (snapshotElement !== null) {
             snapshotElement.classList.add('hidden');
@@ -6021,6 +6026,12 @@ export class RTSPOverWebSocket extends HTMLElement {
   }
 
   onRTSPOverWebSocketTimestamp(time: unknown): void {
+    // Issue #7: a frame decoded after stop() must not refill `_localTimestamp` (stop() cleared it) or move
+    // `_currentTimestamp`; the next play() would otherwise resume the stopped session instead of starting
+    // at `startTime`. Dropped, not dispatched: there is no session to report a position for.
+    if (this._timestampsSuspended) {
+      return;
+    }
     if (typeof time !== 'undefined' && time !== null) {
       let timestamp: { timestamp: number; timestamp_usec: number; timezone?: number; mode?: string };
       const timeAsTimeStamp = time as { timeStamp?: typeof timestamp };
@@ -6333,6 +6344,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       switch (toHex(backup.errorCode)) {
         case '0x0600': {
           this._readyState = RTSPOverWebSocketPlayState.PLAYING;
+          this._timestampsSuspended = false; // issue #7
           this.dispatch('statechange', { readyState: this.readyState });
           this.dispatch('backupstatechange', backup as unknown as Record<string, unknown>);
           break;
@@ -6390,6 +6402,7 @@ export class RTSPOverWebSocket extends HTMLElement {
   // ================= playback control methods =================
 
   play(): void {
+    this._timestampsSuspended = false; // issue #7: a new session reports positions again
     this.info.media.requestInfo.cmd = 'open';
 
     if (this.mode === null || this.mode === undefined) {
@@ -7375,6 +7388,7 @@ export class RTSPOverWebSocket extends HTMLElement {
 
     this.player.control(this.info);
     this._readyState = RTSPOverWebSocketPlayState.STOPPED;
+    this._timestampsSuspended = true; // issue #7
     // Hide any ONVIF overlay left over from the just-stopped session --
     // `this.onvifLastFrame` isn't cleared, so without this a stale bounding
     // box would keep showing (or instantly reappear if the "ONVIF Event"
