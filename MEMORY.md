@@ -7916,3 +7916,30 @@ Found from the wisenet-camera-discovery side (its I Frame Only checkbox): `attri
 `removeAttribute('iframe')` both turned it ON (REQ-PLY-148). Now parsed by `util/booleanAttribute.ts` like
 `controls`/`secure`. It is an RTSP URL parameter (`?iframe`), so it applies only from the next `play()` —
 the host restarts a running session itself. `multicast` has the same presence-only pattern; left as is.
+
+## Fullscreen followed a flag, and Escape anywhere entered fullscreen (issue #6, 2026-12-22)
+
+REQ-PLY-149. Filed from wisenet-camera-discovery: its Escape-to-close popups sent the player into
+fullscreen (the document `keyup` handler toggled on every Escape/F11, with transient user activation
+left over from the click that opened the popup), and `.fullscreen` read `false` while fullscreen.
+- The getter returned a flag only the setter wrote; detection read `document.fullScreenElement`
+  (capital S, undefined everywhere) and survived only through the `webkitIsFullScreen` fallback; every
+  instance's `exitHandler()` fired `changefullscreen` for any element's change.
+- Now `util/fullscreen.ts`: real state from `fullscreenElement`, setter acts only on a difference,
+  `exitHandler()` reacts only to this element (`_wasFullscreen`), F11 only when this player is
+  fullscreen or focused, Escape not handled (the browser exits on Escape itself).
+- **Host-visible change:** wisenet-camera-discovery answers `changefullscreen` with
+  `fullscreen = !fullscreen` (its FR-11.1, kept from its legacy page). With a stored flag that echo was
+  harmless; with a real setter it exits fullscreen right after entering. That host must drop the echo
+  when it upgrades to this version.
+
+## `play()` after `stop()` resumed the stopped session (issue #7, 2026-12-22)
+
+REQ-PLY-150. Seen on a TNM-C2712TDR through wisenet-camera-discovery: `startTime` 03:36:32, `play()`
+started at 01:48:22, the stopped session's position. `stop()` clears `_localTimestamp`, but
+`onRTSPOverWebSocketTimestamp()` set it again from frames still decoded after the stop, and
+`generateRTSPURL()`'s camera playback branch prefers `_localTimestamp` to `startTime`. `stop()` now sets
+`_timestampsSuspended`; the handler drops timestamps while it is set (no field update, no `timestamp`
+event); `play()` and the PLAYING transitions (`0x0000` Play/Resume, backup `0x0600`) clear it. The element
+test (`elements/RTSPOverWebSocket.resume.test.ts`, jsdom, `new RTSPOverWebSocket()` with a stub `player`
+and a `_source` so `stop()` skips URL building) reproduces 01:48:16 without the fix.

@@ -4,6 +4,7 @@ import { SunapiError } from '../exceptions/SunapiError';
 import { fromHex, toHex } from '../util/hex';
 import { formatBytes, formatBps } from '../util/formatBytes';
 import { getElementByAttributeValue } from '../util/getElementByAttributeValue';
+import { exitDocumentFullscreen, isElementFullscreen, requestElementFullscreen, shouldToggleFullscreenOnKey } from '../util/fullscreen';
 import { SunapiManager, type SunapiManagerDeviceInfo, type TemperatureDifferenceRule, type EarlyFireDetectionRule, type EarlyFireDetectionReading, type BoxTemperatureDetectionRoi, type MotionDetectionRoi } from '../network/http/SunapiManager';
 import { RtspControlType, type SunapiClientLike } from '../network/rtspOverWebsocket/RtspClient';
 import type { TransportFactory } from '../network/rtspOverWebsocket/RtspClient';
@@ -193,6 +194,10 @@ export class RTSPOverWebSocket extends HTMLElement {
   private _readyState: (typeof RTSPOverWebSocketPlayState)[keyof typeof RTSPOverWebSocketPlayState] = RTSPOverWebSocketPlayState.STOPPED;
   private _currentTimestamp: string | null = null;
   private _localTimestamp: string | null = null;
+  // Issue #7: set by stop(), cleared by play() and by the PLAYING transitions. While set, timestamps
+  // that are still delivered from the stopped session are dropped, so they cannot refill
+  // `_localTimestamp` (the resume position generateRTSPURL() prefers to `startTime`).
+  private _timestampsSuspended = false;
   private _sessionKey: string | null = null;
   private _source: string | null = null;
   private _autoplay: boolean | null = null;
@@ -217,7 +222,10 @@ export class RTSPOverWebSocket extends HTMLElement {
   private _withErrorStop = false;
   private _retryFlag = true;
   private _useLoading = false;
-  private _fullscreen = false;
+  // Issue #6: the last fullscreen state exitHandler() saw for *this* element, so it only reacts (and
+  // dispatches `changefullscreen`) when this element enters or leaves fullscreen. The `fullscreen`
+  // getter no longer reads a stored flag; it asks the document.
+  private _wasFullscreen = false;
   private _channelLabel = true;
   private _initSunapi = false;
   private _clickCount = 0;
@@ -662,10 +670,12 @@ export class RTSPOverWebSocket extends HTMLElement {
       window.document.addEventListener('mozfullscreenchange', this.boundExitHandler, false);
       window.document.addEventListener('fullscreenchange', this.boundExitHandler, false);
       window.document.addEventListener('MSFullscreenChange', this.boundExitHandler, false);
+      // Issue #6: F11 only, and only when this player is involved (it is the fullscreen element or holds
+      // the focus) and the key was not already handled or typed into a field. Escape is no longer
+      // handled: the browser leaves element fullscreen on Escape itself, and acting on it *entered*
+      // fullscreen whenever the host page closed its own popup with Escape. See util/fullscreen.ts.
       this.boundDocumentKeyupHandler = (evt: KeyboardEvent) => {
-        if (evt.keyCode === 27) {
-          this.toggleFullScreen(this);
-        } else if (evt.keyCode === 122) {
+        if (shouldToggleFullscreenOnKey(evt, this, window.document)) {
           this.toggleFullScreen(this);
         }
       };
@@ -2449,12 +2459,19 @@ export class RTSPOverWebSocket extends HTMLElement {
     this._useLoading = v;
   }
 
+  /** Issue #6: the real state -- `true` only while this element is the document's fullscreen element. */
   get fullscreen(): boolean {
-    return this._fullscreen;
+    return typeof document !== 'undefined' && isElementFullscreen(document, this);
   }
+  /** Issue #6: enters or leaves fullscreen only when the value differs from the real state. `true` used
+   *  to *toggle* (leaving fullscreen if already in it), and `false` only cleared a flag. */
   set fullscreen(v: boolean) {
-    this._fullscreen = v;
-    if (this._fullscreen) this.toggleFullScreen(this);
+    const current = this.fullscreen;
+    if (v && !current) {
+      requestElementFullscreen(this);
+    } else if (!v && current) {
+      exitDocumentFullscreen(document);
+    }
   }
 
   /**
@@ -5046,21 +5063,18 @@ export class RTSPOverWebSocket extends HTMLElement {
   }
 
   exitHandler(): void {
-    const doc = window.document as unknown as {
-      fullScreenElement?: Element | null;
-      msFullscreenElement?: Element | null;
-      mozFullScreen?: boolean;
-      webkitIsFullScreen?: boolean;
-    };
-    const isFullScreen = !(
-      (typeof doc.fullScreenElement !== 'undefined' && doc.fullScreenElement === null) ||
-      (typeof doc.msFullscreenElement !== 'undefined' && doc.msFullscreenElement === null) ||
-      (typeof doc.mozFullScreen !== 'undefined' && !doc.mozFullScreen) ||
-      (typeof doc.webkitIsFullScreen !== 'undefined' && !doc.webkitIsFullScreen)
-    );
+    // Issue #6: this element's own state (standard `fullscreenElement`, vendor fallbacks), not "something
+    // on the page is fullscreen" -- every instance listens on `document`. Nothing to do unless this
+    // element entered or left fullscreen; `changefullscreen` used to fire on every instance for any
+    // element's change. (The old check read `document.fullScreenElement`, capital S, which no current
+    // browser defines.)
+    const isFullScreen = isElementFullscreen(document, this);
+    if (isFullScreen === this._wasFullscreen) {
+      return;
+    }
+    this._wasFullscreen = isFullScreen;
 
     if (!isFullScreen) {
-      this._fullscreen = false;
       const videoElement = (this.querySelectorAll('video')[0] || this.querySelectorAll('canvas')[0]) as HTMLElement;
       let style = 'min-height: auto; min-width: auto;';
       if (this.video instanceof HTMLVideoElement) {
@@ -5095,49 +5109,13 @@ export class RTSPOverWebSocket extends HTMLElement {
     this.dispatch('changefullscreen', { fullscreen: isFullScreen });
   }
 
+  /** Issue #6: enters fullscreen on `elem` unless it already is the fullscreen element, in which case it
+   *  leaves. Another element being fullscreen no longer counts as "this one is". */
   private toggleFullScreen(elem: HTMLElement): void {
-    const doc = document as unknown as {
-      fullScreenElement?: Element | null;
-      msFullscreenElement?: Element | null;
-      mozFullScreen?: boolean;
-      webkitIsFullScreen?: boolean;
-      cancelFullScreen?: () => void;
-      mozCancelFullScreen?: () => void;
-      webkitCancelFullScreen?: () => void;
-      msExitFullscreen?: () => void;
-    };
-    const el = elem as unknown as {
-      requestFullScreen?: () => void;
-      mozRequestFullScreen?: () => void;
-      webkitRequestFullScreen?: (flag: number) => void;
-      msRequestFullscreen?: () => void;
-    };
-
-    if (
-      (doc.fullScreenElement !== undefined && doc.fullScreenElement === null) ||
-      (doc.msFullscreenElement !== undefined && doc.msFullscreenElement === null) ||
-      (doc.mozFullScreen !== undefined && !doc.mozFullScreen) ||
-      (doc.webkitIsFullScreen !== undefined && !doc.webkitIsFullScreen)
-    ) {
-      if (el.requestFullScreen) {
-        el.requestFullScreen();
-      } else if (el.mozRequestFullScreen) {
-        el.mozRequestFullScreen();
-      } else if (el.webkitRequestFullScreen) {
-        el.webkitRequestFullScreen((window as unknown as { Element: { ALLOW_KEYBOARD_INPUT: number } }).Element.ALLOW_KEYBOARD_INPUT);
-      } else if (el.msRequestFullscreen) {
-        el.msRequestFullscreen();
-      }
+    if (isElementFullscreen(document, elem)) {
+      exitDocumentFullscreen(document);
     } else {
-      if (doc.cancelFullScreen) {
-        doc.cancelFullScreen();
-      } else if (doc.mozCancelFullScreen) {
-        doc.mozCancelFullScreen();
-      } else if (doc.webkitCancelFullScreen) {
-        doc.webkitCancelFullScreen();
-      } else if (doc.msExitFullscreen) {
-        doc.msExitFullscreen();
-      }
+      requestElementFullscreen(elem);
     }
   }
 
@@ -5329,6 +5307,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       case '0x0000': {
         if (error.currentState === 'Play' || error.currentState === 'Playing' || error.currentState === 'Resume') {
           this._readyState = RTSPOverWebSocketPlayState.PLAYING;
+          this._timestampsSuspended = false; // issue #7
           const snapshotElement = document.getElementById('snapshot');
           if (snapshotElement !== null) {
             snapshotElement.classList.add('hidden');
@@ -6047,6 +6026,12 @@ export class RTSPOverWebSocket extends HTMLElement {
   }
 
   onRTSPOverWebSocketTimestamp(time: unknown): void {
+    // Issue #7: a frame decoded after stop() must not refill `_localTimestamp` (stop() cleared it) or move
+    // `_currentTimestamp`; the next play() would otherwise resume the stopped session instead of starting
+    // at `startTime`. Dropped, not dispatched: there is no session to report a position for.
+    if (this._timestampsSuspended) {
+      return;
+    }
     if (typeof time !== 'undefined' && time !== null) {
       let timestamp: { timestamp: number; timestamp_usec: number; timezone?: number; mode?: string };
       const timeAsTimeStamp = time as { timeStamp?: typeof timestamp };
@@ -6359,6 +6344,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       switch (toHex(backup.errorCode)) {
         case '0x0600': {
           this._readyState = RTSPOverWebSocketPlayState.PLAYING;
+          this._timestampsSuspended = false; // issue #7
           this.dispatch('statechange', { readyState: this.readyState });
           this.dispatch('backupstatechange', backup as unknown as Record<string, unknown>);
           break;
@@ -6416,6 +6402,7 @@ export class RTSPOverWebSocket extends HTMLElement {
   // ================= playback control methods =================
 
   play(): void {
+    this._timestampsSuspended = false; // issue #7: a new session reports positions again
     this.info.media.requestInfo.cmd = 'open';
 
     if (this.mode === null || this.mode === undefined) {
@@ -7401,6 +7388,7 @@ export class RTSPOverWebSocket extends HTMLElement {
 
     this.player.control(this.info);
     this._readyState = RTSPOverWebSocketPlayState.STOPPED;
+    this._timestampsSuspended = true; // issue #7
     // Hide any ONVIF overlay left over from the just-stopped session --
     // `this.onvifLastFrame` isn't cleared, so without this a stale bounding
     // box would keep showing (or instantly reappear if the "ONVIF Event"
