@@ -18,6 +18,7 @@ subsystem's documentation — data structures, timing, and math utilities.*
 | 2026-09-04 | `DEFAULT_LOG_LEVEL` changed from `'info'` to `'warning'` — reported directly by the user as "too many logs" after live-camera testing (`'info'` meant enabling any component produced a steady stream of per-frame output, since every call site is `debug`/`info` severity and none are `warning`/`error` yet). Practical effect: enabling a component with no explicit `level` now shows nothing at all by default, not just "less." See `04-mediaSession-audio-text.md` for the matching `G711Session`/`G726Session`/`OPUSSession` reclassification. |
 | 2026-12-15 | Added the fisheye **Dewarp** context-menu group: `RTSPOverWebSocket.fisheye` (lens: `{ fov, projection, mount, circle }`) shows it, `fisheyeDewarpMode` selects a layout (Original/Dewarp/Panorama/Double Panorama/Quad/Rotate/Hemisphere/1O+3R/1O+8R/4R), `changefisheyedewarp` reports changes. Drawn by the new `FisheyeDewarpView` (WebGL1, one fragment shader, no three.js) from the DOM-free math in `fisheyeDewarp.ts` (vitest-covered, including a proof that no view is a mirror image). `Fisheye3D`/`Fisheye3DMulti` are unchanged. See the `fisheyeDewarp.ts` / `FisheyeDewarpView` entries below. |
 | 2026-09-08 | Full-`src/player` memory-leak audit: found (not fixed — see `Fisheye3DMulti`'s own updated Method Analysis above for why) that `Fisheye3DMulti` has no `stop()`/`destroy()` at all, so its six `document`/`window` listeners are never removable, on top of its already-documented unstoppable render loop. Confirmed unused by `wisenet-camera-discovery` (the app whose reports drove this audit), so not the cause of any leak reported so far. See `MEMORY.md` for the full audit writeup covering every file checked. |
+| 2026-12-22 | Added `fullscreen.ts` (REQ-PLY-149 / issue #6): standard-first fullscreen detection, request/exit with swallowed rejections, and the F11 shortcut rule. |
 
 ---
 
@@ -943,6 +944,22 @@ local `buildCylindricalMesh()` function instead.
   (`elements/interface`, documented elsewhere).
 
 ---
+
+### `fullscreen.ts` (`util/fullscreen.ts`)
+
+- **Structure** — pure functions over minimal `FullscreenDocument`/`FullscreenElement` shapes, so they run
+  in node tests: `getFullscreenElement(doc)`, `isElementFullscreen(doc, el)`, `requestElementFullscreen(el)`,
+  `exitDocumentFullscreen(doc)`, `isEditableTarget(target)`, `shouldToggleFullscreenOnKey(evt, host, doc)`.
+- **Method Analysis** — detection reads the standard `fullscreenElement` first, then
+  `webkitFullscreenElement`/`mozFullScreenElement`/`msFullscreenElement`, and compares the element itself
+  (the element's old check read `fullScreenElement`, capital S, and only meant "something is fullscreen").
+  Request/exit call the standard method first, vendor ones otherwise, and attach a no-op `catch` to a
+  returned promise: a refused request (no user activation) just never produces `fullscreenchange`.
+  `shouldToggleFullscreenOnKey()` is true only for F11 (`key`, or `keyCode` 122 when `key` is missing),
+  not `defaultPrevented`, not from an editable target, and only when `host` is the fullscreen element or
+  contains `document.activeElement`. Escape is deliberately not a shortcut (REQ-PLY-149).
+- **Relations** — used by `RTSPOverWebSocket`'s key handler, `fullscreen` getter/setter, `exitHandler()`
+  and `toggleFullScreen()`. Tests: `util/fullscreen.test.ts`, `elements/RTSPOverWebSocket.fullscreen.test.ts`.
 
 ### `getElementByAttributeValue` (`util/getElementByAttributeValue.ts`)
 

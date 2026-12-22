@@ -9,6 +9,7 @@ test cases.*
 
 | Date | Change |
 | --- | --- |
+| 2026-12-22 | Added REQ-PLY-149 (issue #6: fullscreen keyboard shortcut and state) and REQ-PLY-150 (issue #7: `play()` after `stop()` resumed the stopped session) — both real bugs, filed from the wisenet-camera-discovery side and the second reproduced on a real camera. |
 | 2026-12-16 | Added REQ-PLY-148 — real bug fix, requested by the wisenet-camera-discovery user: `iframe` turned itself ON for every attribute change, so `iframe = false` and `removeAttribute('iframe')` could never turn I-frame-only off. |
 | 2026-09-17 | Added REQ-PLY-147 — real bug fix, reported directly by the user: the Motion Detection ROI "ROI N" label sits above the box's top-left corner via a static `translateY(-100%)`, which pushed it past the overlay container's own top edge (outside the visible video) whenever the ROI itself was at or near the very top of the frame. Now flips to sit below/overlapping the box's top edge instead, below `LABEL_MIN_TOP_MARGIN_PX` of clearance — the same flip REQ-PLY-140 already applies to object labels. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
 | 2026-09-17 | Added REQ-PLY-146 — requested directly by the user: "Motion Detection의 Roi 영역 테두리가 모던하지 못합니다" (the ROI border doesn't look modern). Purely visual restyle of REQ-PLY-136/137/138/139's ROI overlay — thinner 2px border (was 4px) with rounded corners for Rectangle mode, a cyan/red glowing accent palette (was flat gray/red) using `box-shadow` for the rect and `filter: drop-shadow` for the Polygon ring (so the glow follows the ring's own clipped shape), an eased `ease-in-out` pulse (was a hard `step-start` blink), and a small color-coded status dot on the ROI label via `::before`. No rendering-technique or data-model change. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
@@ -665,6 +666,25 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   clip. The active-state blink MUST use an eased `ease-in-out` animation (not the previous hard
   `step-start` on/off flicker), and the bottom ROI label MUST show a small color-coded status dot
   (`::before`) that switches from cyan to red together with the ROI's own active state.
+- **REQ-PLY-149** *(added 2026-12-22, issue #6)*: Real bug fix: fullscreen MUST follow this element's real state.
+  (1) The document-level key handler MUST act only on **F11**, only when the event is not
+  `defaultPrevented`, not from an editable target (`input`/`textarea`/`select`/contenteditable), and only
+  when this element is the fullscreen element or holds the focus. Escape MUST NOT be handled: browsers
+  leave element fullscreen on Escape themselves, and handling it *entered* fullscreen whenever the host
+  page closed its own popup with Escape. (2) The `fullscreen` getter MUST return
+  `document.fullscreenElement === this` (vendor fallbacks), and the setter MUST enter or leave fullscreen
+  only when the value differs from that state (`true` used to toggle, `false` only cleared a flag).
+  (3) `exitHandler()` MUST react, and dispatch `changefullscreen`, only when this element enters or leaves
+  fullscreen, not for another element's change. Detection MUST use the standard `fullscreenElement`
+  (the old `fullScreenElement`, capital S, is undefined in current browsers). Helpers:
+  `util/fullscreen.ts`. **Behavior change for hosts:** a host that answers `changefullscreen` by writing
+  `fullscreen = !fullscreen` (wisenet-camera-discovery's FR-11.1, kept from its legacy page) now exits
+  fullscreen right after entering it, because the setter acts; such a host must drop that echo.
+- **REQ-PLY-150** *(added 2026-12-22, issue #7)*: Real bug fix: after `stop()`, timestamps still delivered from the
+  stopped session MUST be dropped (neither `_localTimestamp`/`_currentTimestamp` updated nor `timestamp`
+  dispatched) until `play()` or a PLAYING transition. `generateRTSPURL()`'s camera playback branch prefers
+  `_localTimestamp` to `startTime`, so a late frame that refilled it made the next `play()` resume the
+  stopped session: on a TNM-C2712TDR, `startTime` 03:36:32 played from 01:48:22.
 - **REQ-PLY-148** *(added 2026-12-16)*: Real bug fix: the `iframe` attribute MUST be read as a boolean —
   present-and-empty or `"true"` is on; `"false"`, any other value, or a removed attribute is off
   (`util/booleanAttribute.ts` `parseBooleanAttribute()`, same rule `controls`/`secure` already used), both
