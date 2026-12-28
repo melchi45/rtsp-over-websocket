@@ -9,6 +9,7 @@ test cases.*
 
 | Date | Change |
 | --- | --- |
+| 2026-12-28 | Added REQ-PLY-151: Live video froze when the camera's audio clock is far from its video clock. |
 | 2026-12-22 | Added REQ-PLY-149 (issue #6: fullscreen keyboard shortcut and state) and REQ-PLY-150 (issue #7: `play()` after `stop()` resumed the stopped session) — both real bugs, filed from the wisenet-camera-discovery side and the second reproduced on a real camera. |
 | 2026-12-16 | Added REQ-PLY-148 — real bug fix, requested by the wisenet-camera-discovery user: `iframe` turned itself ON for every attribute change, so `iframe = false` and `removeAttribute('iframe')` could never turn I-frame-only off. |
 | 2026-09-17 | Added REQ-PLY-147 — real bug fix, reported directly by the user: the Motion Detection ROI "ROI N" label sits above the box's top-left corner via a static `translateY(-100%)`, which pushed it past the overlay container's own top edge (outside the visible video) whenever the ROI itself was at or near the very top of the frame. Now flips to sit below/overlapping the box's top edge instead, below `LABEL_MIN_TOP_MARGIN_PX` of clearance — the same flip REQ-PLY-140 already applies to object labels. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
@@ -680,6 +681,12 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `util/fullscreen.ts`. **Behavior change for hosts:** a host that answers `changefullscreen` by writing
   `fullscreen = !fullscreen` (wisenet-camera-discovery's FR-11.1, kept from its legacy page) now exits
   fullscreen right after entering it, because the setter acts; such a host must drop that echo.
+- **REQ-PLY-151** *(added 2026-12-28)*: Real bug fix: in Live mode, when the first audio position computed from the
+  camera's clock is more than 2 s from the video position, audio MUST start at the video position instead.
+  A TNM-C2712TDR stamps channel 1's audio 30 s behind its video (RTCP sender reports). The position was
+  negative, so every audio frame was dropped, the `SourceBuffer` had no range with both tracks, and the video
+  froze after its first frames while the state stayed PLAYING. Audio and video are then matched by arrival, so
+  lip sync is approximate for such a camera. Playback mode is unchanged.
 - **REQ-PLY-150** *(added 2026-12-22, issue #7)*: Real bug fix: after `stop()`, timestamps still delivered from the
   stopped session MUST be dropped (neither `_localTimestamp`/`_currentTimestamp` updated nor `timestamp`
   dispatched) until `play()` or a PLAYING transition. `generateRTSPURL()`'s camera playback branch prefers

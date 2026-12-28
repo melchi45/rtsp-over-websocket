@@ -7943,3 +7943,17 @@ started at 01:48:22, the stopped session's position. `stop()` clears `_localTime
 event); `play()` and the PLAYING transitions (`0x0000` Play/Resume, backup `0x0600`) clear it. The element
 test (`elements/RTSPOverWebSocket.resume.test.ts`, jsdom, `new RTSPOverWebSocket()` with a stub `player`
 and a `_source` so `stop()` skips URL building) reproduces 01:48:16 without the fix.
+
+## Live video froze after a few frames: the camera's audio clock was 30 s behind its video clock (2026-12-28)
+
+REQ-PLY-151. Reported from wisenet-camera-discovery on a TNM-C2712TDR, channel 1 (H.264 + G.711): RTP counters
+kept rising and the state was PLAYING, but the picture stood still. Channel 2, without audio, was fine.
+
+- The RTCP sender reports put the audio 30.0 s (constant) behind the video. `VideoTagPlayer.initBaseAudioTime()`
+  computed a negative start, and `checkAudioTimestamp()` drops audio until it is no longer negative.
+- The transcoder looked guilty (the console shows WebCodecs falling back to WASM) but worked; its output was
+  dropped afterwards. The few audio segments that were appended held 6-byte frames: `makeDummyAudio()` silence.
+- To see this kind of freeze, look at `sourceBuffer.buffered` (empty, or stopped growing) and compare
+  `utcTimeStamp` of audio and video frames. `readyState` and the RTP statistics look normal.
+- Audio more than 2 s away now starts at the video position. The clocks can't be trusted then, so lip sync is by
+  arrival time only.
