@@ -81,6 +81,9 @@ const AAC_FRAME_SAMPLES = 1024;
 // AAC_FRAME_SAMPLES plays below.
 const OPUS_FRAME_SAMPLES = 960;
 const MAX_PLAYBACK_DIFF = 1500;
+// Live (REQ-PLY-151): the furthest apart, in TIME_SCALE units (2 s), the audio
+// and video positions may be before the camera's two clocks count as unrelated.
+const MAX_LIVE_AUDIO_OFFSET = 20000;
 const MAX_CUE_COUNT = 100;
 const PREFIX_SIZE = 4;
 // Roughly a 2s GOP at a common ~30fps MJPEG source -- MJPEG itself has no
@@ -1813,6 +1816,15 @@ export class VideoTagPlayer extends VideoPlayer {
       : audioTimestamp.timestamp === 0 && audioTimestamp.timestamp_usec === 0
         ? this.baseVideoTime
         : ((audioTimestamp.timestamp as number) * 1000 + (audioTimestamp.timestamp_usec as number) - this.baseNTPTimestamp) * 10;
+
+    // REQ-PLY-151: a camera can stamp its audio (RTCP sender report) with a
+    // clock far from its video's -- 30 s behind on a TNM-C2712TDR. Placed by
+    // that clock, audio is dropped while the position is negative, or lands
+    // far ahead of the video. The SourceBuffer then has no range with both
+    // tracks, and the video freezes. Start such audio at the video position.
+    if (!this.playbackFlag && Math.abs(this.baseAudioTime - this.baseVideoTime) > MAX_LIVE_AUDIO_OFFSET) {
+      this.baseAudioTime = this.baseVideoTime;
+    }
 
     if (this.baseAudioTime !== -1) {
       return false;

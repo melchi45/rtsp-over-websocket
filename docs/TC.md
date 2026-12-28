@@ -8,6 +8,7 @@
 
 | Date | Change |
 | --- | --- |
+| 2026-12-28 | Added TC-PLY-151 for REQ-PLY-151 (`video/player/video/VideoTagPlayer.audioClock.test.ts`). |
 | 2026-12-22 | Added TC-PLY-149a-e for REQ-PLY-149 (`elements/RTSPOverWebSocket.fullscreen.test.ts`, `util/fullscreen.test.ts`) and TC-PLY-150 for REQ-PLY-150 (`elements/RTSPOverWebSocket.resume.test.ts`). |
 | 2026-09-17 | Added TC-PLY-145b/146b for REQ-PLY-147 (Motion Detection ROI label flips below the box's top edge instead of above it when the ROI is near the top of the video, reusing REQ-PLY-140's own flip logic/constant). |
 | 2026-09-17 | Added TC-PLY-143b/144b for REQ-PLY-146 (Motion Detection ROI overlay's modern restyle — thinner rounded border/glow for Rectangle mode, `drop-shadow` glow + `ease-in-out` pulse for the Polygon ring, and the new ROI-label status dot). |
@@ -213,3 +214,4 @@ Legend: **Auto** = covered by an existing automated test · **Manual** = exercis
 | TC-PLY-149d | REQ-PLY-149 | jsdom; one player, nothing focused | `keyup` Escape, then F11 on `document` | No request, no exit. |
 | TC-PLY-149e | REQ-PLY-149 | jsdom; the player is the fullscreen element | `keyup` F11 on `document` | One `exitFullscreen()`. `util/fullscreen.test.ts` covers the key rules (editable targets, `defaultPrevented`, focus) with plain objects. |
 | TC-PLY-150 | REQ-PLY-150 | jsdom; one player with a stub transport and `GMT = 9` | Timestamp 16:48:15; `stop()`; set `startTime` 18:36:32; timestamp 16:48:16 (late frame); clear the suspension (as `play()` does); timestamp 18:36:33 | After the late frame `_localTimestamp` stays `null`, `currentTimestamp` equals `startTime`, no `timestamp` event; after the suspension is cleared both update and one event is dispatched. Without the fix `_localTimestamp` becomes 01:48:16 local. |
+| TC-PLY-151 | REQ-PLY-151 | `VideoTagPlayer` timing fields only; first video frame at a fixed UTC time | First audio frame 29 s before, 30 s after, 650 ms after and 100 ms before it in Live; 29 s before it in Playback | 29 s and 30 s: audio starts at the video position and the next frame is accepted. 650 ms: placed by the clock. 100 ms before: skipped, as before. Playback: unchanged. `video/player/video/VideoTagPlayer.audioClock.test.ts`. |
