@@ -7957,3 +7957,18 @@ kept rising and the state was PLAYING, but the picture stood still. Channel 2, w
   `utcTimeStamp` of audio and video frames. `readyState` and the RTP statistics look normal.
 - Audio more than 2 s away now starts at the video position. The clocks can't be trusted then, so lip sync is by
   arrival time only.
+
+## Live frames dropped: the H.264 header said nothing about reordering (2026-12-30)
+
+REQ-PLY-152. Reported from wisenet-camera-discovery (its ROADMAP M8) on a PNM-C32083RVQ: the 640x480, 10 fps
+channels lost 0-36% of their frames, different on every connection, without load.
+
+- The SPS has no `bitstream_restriction`, so the decoder waits for `MaxDpbFrames` of the level: 8100/1200 = 6
+  frames = 0.6 s. The player is 0.55-0.85 s behind the newest frame, by connection. "Six more frames must
+  arrive" predicted 95% of the recorded frames correctly as shown or dropped.
+- **Not the cause:** the difference between smoothed decode times and the camera's display times. Making the two
+  equal by smoothing the display times made it worse (21% against 0.4%).
+- Changing only the init segment is not enough: the SPS inside the I-frames overrides it.
+- The camera sends several versions of its SPS (other HRD values) within one connection, so nothing may assume
+  that the SPS stays the same.
+- To test it, move `currentTime` 0.25 s forward: 28% dropped before the change, 1% after it.

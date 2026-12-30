@@ -9,6 +9,7 @@ test cases.*
 
 | Date | Change |
 | --- | --- |
+| 2026-12-30 | Added REQ-PLY-152: Live frames dropped because the H.264 header says nothing about reordering. |
 | 2026-12-28 | Added REQ-PLY-151: Live video froze when the camera's audio clock is far from its video clock. |
 | 2026-12-22 | Added REQ-PLY-149 (issue #6: fullscreen keyboard shortcut and state) and REQ-PLY-150 (issue #7: `play()` after `stop()` resumed the stopped session) — both real bugs, filed from the wisenet-camera-discovery side and the second reproduced on a real camera. |
 | 2026-12-16 | Added REQ-PLY-148 — real bug fix, requested by the wisenet-camera-discovery user: `iframe` turned itself ON for every attribute change, so `iframe = false` and `removeAttribute('iframe')` could never turn I-frame-only off. |
@@ -681,6 +682,12 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `util/fullscreen.ts`. **Behavior change for hosts:** a host that answers `changefullscreen` by writing
   `fullscreen = !fullscreen` (wisenet-camera-discovery's FR-11.1, kept from its legacy page) now exits
   fullscreen right after entering it, because the setter acts; such a host must drop that echo.
+- **REQ-PLY-152** *(added 2026-12-30)*: Real bug fix: in `<video>` tag mode, an H.264 SPS that has no
+  `bitstream_restriction` and allows at most one reference frame MUST be given to the browser with
+  `max_num_reorder_frames = 0`, in the init segment and inside the frames. Without it the decoder holds back as many
+  frames as the level allows (0.6 s for the 640x480, 10 fps channels of a PNM-C32083RVQ), and on some connections
+  up to a third of the frames came too late to be shown. An SPS that has the information, allows more reference
+  frames, or cannot be read completely MUST stay unchanged.
 - **REQ-PLY-151** *(added 2026-12-28)*: Real bug fix: in Live mode, when the first audio position computed from the
   camera's clock is more than 2 s from the video position, audio MUST start at the video position instead.
   A TNM-C2712TDR stamps channel 1's audio 30 s behind its video (RTCP sender reports). The position was
