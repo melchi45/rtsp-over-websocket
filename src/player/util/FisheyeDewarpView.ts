@@ -9,9 +9,7 @@
  * `fisheyeDewarp.ts`, which is what the unit tests exercise. A layout is just
  * a list of viewports, each drawn with gl.viewport + one draw call.
  *
- * Deliberately independent of `Fisheye3D`/`Fisheye3DMulti` (three@0.84, mesh
- * based, single view, and both preserve legacy ReferenceErrors -- see their
- * doc comments): no three.js, WebGL1 only.
+ * WebGL1 only, no three.js.
  */
 import {
   type DewarpLayout,

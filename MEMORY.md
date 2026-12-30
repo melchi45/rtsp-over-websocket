@@ -7973,3 +7973,17 @@ channels lost 0-36% of their frames, different on every connection, without load
 - The camera sends several versions of its SPS (other HRD values) within one connection, so nothing may assume
   that the SPS stays the same.
 - To test it, move `currentTime` 0.25 s forward: 28% dropped before the change, 1% after it.
+
+## three.js removed: `Fisheye3D`/`Fisheye3DMulti` are gone (2026-12-31)
+
+`three@0.84.0` has a high-severity advisory (GHSA-fq6p-x6j3-cmmq: denial of service in parsing color strings, fixed in 0.125.0). `npm audit`
+of a consumer said nothing, because `three` was a devDependency here, but its code was bundled into every build of the player.
+
+Removed instead of upgraded. The two classes were its only users, nothing in `src/player` created them, and both were broken ports: they threw
+`ReferenceError`s on purpose, as the legacy source did. An upgrade meant a rewrite against another API without any way to check the picture.
+The Dewarp menu is `FisheyeDewarpView`, which never used `three`.
+
+- **This is a breaking change for a consumer that imports the two classes**, or their types `FisheyeStoredView`, `FisheyeMountMode`,
+  `FisheyeTextureSource` and `FisheyeMultiTextureSource`. `wisenet-camera-discovery` does not.
+- `fishEyeMesh.ts` stays: the Dewarp math takes its lens projections from there. Its mesh classes have no caller here any more, but they are
+  exported, tested and free of dependencies.

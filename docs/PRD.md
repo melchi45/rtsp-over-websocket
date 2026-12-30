@@ -13,6 +13,7 @@
 | 2026-08-26 | Added Title/Abstract/Version/Author/History metadata header; added "Future milestones" section |
 | 2026-08-26 | Add `deno`/`bgutil-ytdlp-pot-provider` to the Dependencies table (`e9a7e70`) |
 | 2026-09-04 | Add P-13 (ONVIF metadata overlay) to §1.3 |
+| 2026-12-31 | Removed `Fisheye3D`/`Fisheye3DMulti` and the `three` dependency (GHSA-fq6p-x6j3-cmmq): nothing in `src/player` used them |
 
 ---
 
@@ -130,12 +131,9 @@ A small Express-based demo/dev server that (a) transcodes a YouTube video into a
 | `bgutil-ytdlp-pot-provider` | Server | PO Token provider `yt-dlp` needs to download (not just probe) most modern YouTube videos without a `403`; requires Node.js >=22 (separate from this repo's own pinned Node 20). `scripts/ensure-bgutil-pot-provider.js` starts an already-built instance automatically (wired into `npm run start:server*`) but does not install one — see [README.md](../README.md#external-tools-required-by-srcserver) |
 | MediaMTX | Server | External RTSP server the transcode publishes to and the bridge relays from; not spawned by this repo |
 | `legacy-player` git submodule | Player (tests only) | Source of truth for parity tests; absence causes `ENOENT` test failures, not logic failures |
-| `three@0.84.0` | Player (fisheye dewarp) | Pinned below a known-DoS-advisory-free version is not currently possible without a rewrite — tracked in [README.md](../README.md#milestones) |
 
 ## 4. Open issues
 
-- `three@0.84.0` upgrade blocked on rewriting `FishEye3D.ts`/`FishEye3DMulti.ts` against modern `BufferGeometry`
-  APIs, with no automated visual-regression check for the dewarp output (README "Milestones").
 - `legacyHostInterface`'s legacy host-app consumption path is currently unverified against a real host app
   (only contract-tested against inferred service shapes) — see `src/player/legacyHostInterface/types.ts`.
 

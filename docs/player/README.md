@@ -19,6 +19,7 @@ subsystem (plus one cross-cutting flow file, 12).*
 | 2026-09-08 | Split the former file 05 (`05-video-player-rendering.md`, `VideoPlayer`+`CanvasTagPlayer`+`VideoTagPlayer` combined) into `05-video-tag-player.md` (`VideoPlayer`/`VideoTagPlayer` only, now with five new MSE/`SourceBuffer`/audio-transcode/seeking/timestamp deep-dive sections) and new file 11, `11-canvas-tag-player.md` (`CanvasTagPlayer`/`CanvasRenderer`/`StepBufferList`/`webgl/`), requested directly by the user. File count 10 -> 11; file 05 keeps its number (still the primary `<video>`-tag/MSE reference) rather than a full renumber, to avoid churning every other file's existing "file 05"/"file 06" cross-references for files 06-10, which are otherwise unaffected. See both files' own History and this repo's root `MEMORY.md`. |
 | 2026-09-08 | Standards map: added an ISO/IEC 14496-3 row for the two AAC decode tiers and noted the ADTS-generation half of the RFC 3640 row (both for the new `AACWebCodecsAudioDecoder` — file 06 v1.2.0); updated the `AudioPlayerAAC` discrepancy note accordingly. |
 | 2026-09-10 | Added file 12, `12-audio-control-flows.md` — a cross-cutting flow file (not a per-class one, first of its kind in this set), requested directly by the user right after a real Mute/Unmute-vs-Talk reconnect bug was root-caused and fixed (see file 05's and this repo's `MEMORY.md`'s matching entries). Three sequence diagrams (Mute/Unmute, Talk, and the incident's own dummy-audio race) trace each flow end to end across files 01/03/05/06. File count 11 -> 12; the "Two flows run in parallel" section below now points to it for Talk's full detail instead of just a prose bullet. |
+| 2026-12-31 | Removed `Fisheye3D`/`Fisheye3DMulti` and the `three` dependency (GHSA-fq6p-x6j3-cmmq): nothing in `src/player` used them |
 
 ---
 
@@ -50,7 +51,7 @@ that collaborates with a class in file *M* is named, not re-explained.
 | [05-video-tag-player.md](05-video-tag-player.md) | `<video>`-tag / MSE rendering: `SourceBuffer` fMP4 pipeline, WASM-vs-WebCodecs audio transcoding, seeking, timestamp-cue flow | `VideoPlayer` (shared abstract base), `VideoTagPlayer` |
 | [06-listen-audio.md](06-listen-audio.md) | Audio decode + playback | `AudioDecoder` hierarchy (AAC/G711/G726x/OPUS), `AudioPlayer`, `AudioPlayerAAC`, `AudioPlayerGxx` |
 | [07-talk-backup-worker.md](07-talk-backup-worker.md) | Two-way audio, client-side backup, Web Workers | `Talk`, `G711AudioEncoder`, `BackupProvider`, `FileMaker`, `AssemblyDecoder`, `AssemblyTranscoder`, `MjpegDepacketizer`, `SunapiRequestTask`, `AviFormatWriter`/`AviFileWriter`, `BackupSession` |
-| [08-util.md](08-util.md) | Stand-alone utilities | `BufferList`, `CircularTypedArrayQueue`, `Mean`/`Median`, `IntervalTimer`, `Fisheye3D`/`Fisheye3DMulti`, misc. helpers |
+| [08-util.md](08-util.md) | Stand-alone utilities | `BufferList`, `CircularTypedArrayQueue`, `Mean`/`Median`, `IntervalTimer`, `fishEyeMesh.ts`/`FisheyeDewarpView`, misc. helpers |
 | [09-mp4-container-generation.md](09-mp4-container-generation.md) | Box-level fMP4/ISOBMFF generation (vendored, not a class) | `vendor/mp4Generator.js` — `ftyp`/`moov`/`moof`/`mdat` box tree, per-codec `stsd` entries |
 | [10-onvif-metadata-overlay.md](10-onvif-metadata-overlay.md) | ONVIF `VideoAnalytics` bounding-box overlay + reusable toggle | `parseOnvifVideoAnalyticsFrame` (`util/onvifMetadata.ts`), `OnvifOverlay`, `onvifEventColors`, `createSwitch` (`components/ui/`) |
 | [11-canvas-tag-player.md](11-canvas-tag-player.md) | Canvas/WebGL rendering: decoder-worker pipeline, step-play buffering, no `SourceBuffer`/no audio | `CanvasTagPlayer`, `CanvasRenderer`, `StepBufferList`, `WebGLCanvas`, `YUVWebGLCanvas` |
@@ -148,10 +149,7 @@ maintainer's attention:
   RtspClientManagerImpl()` with a "per-channel registry"; the actual code is a lazily-initialized
   `getInstance()` singleton over a flat, unkeyed array, and it currently has **no callers**
   anywhere — `StreamPlayer` constructs `RtspClient` directly (see file 02).
-- `src/player/README.md`'s `util` diagram shows `Fisheye3DMulti ..> FisheyeMeshGenerator : uses`;
-  in code `Fisheye3DMulti` builds its own inline mesh and never calls `fishEyeMesh.ts` — only
-  `Fisheye3D` does (see file 08).
-- Several utilities (`BufferList`/`BufferNode`, `Queue`, `Fisheye3D`, `Fisheye3DMulti`) are
+- Several utilities (`BufferList`/`BufferNode`, `Queue`, `FisheyeMeshGenerator`) are
   exported from `util/index.ts` but have no current call sites anywhere in `src/player` (see file
   08).
 - `AudioPlayerAAC` is a fully-implemented sibling of `AudioPlayerGxx` but is not currently wired

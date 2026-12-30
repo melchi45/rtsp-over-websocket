@@ -24,8 +24,6 @@ export {
   type FisheyeProjection,
   type FisheyeLensOptions
 } from './fishEyeMesh';
-export { Fisheye3D, type FisheyeStoredView, type FisheyeMountMode, type FisheyeTextureSource } from './FishEye3D';
-export { Fisheye3DMulti, type FisheyeMultiTextureSource } from './FishEye3DMulti';
 export {
   FISHEYE_DEWARP_MODES,
   FISHEYE_MOUNTS,

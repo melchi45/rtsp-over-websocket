@@ -369,10 +369,8 @@ this into instance state without checking `legacyHostInterface` callers that rel
 Most of `util/` is small, dependency-free helper classes with no inheritance:
 `BufferList`/`BufferNode`, `CircularTypedArrayQueue`, `Queue`, `RTSPOverWebSocketMap`, `Size`,
 `Mean`, `Median`, `IntervalTimer`, `DigestGenerator`, `H264SPSParser`, `H265SPSParser`,
-`CommonAudioUtil`. Two exceptions:
+`CommonAudioUtil`. One exception:
 
-- `Fisheye3D` / `Fisheye3DMulti` — independent (not related by inheritance), both consume
-  `fishEyeMesh.ts`'s `GridMesh`/`MeshVertex`/`FisheyeConfig`/`FisheyeMeshGenerator`.
 - `fishEyeMesh.ts` — `FisheyeMeshGenerator` creates `GridMesh` (which is built from
   `MeshVertex` instances), configured by `FisheyeConfig`.
 
@@ -382,14 +380,10 @@ classDiagram
     class GridMesh
     class MeshVertex
     class FisheyeConfig
-    class Fisheye3D
-    class Fisheye3DMulti
 
     FisheyeMeshGenerator --> GridMesh : creates
     GridMesh --> MeshVertex : creates
     FisheyeMeshGenerator ..> FisheyeConfig : configured by
-    Fisheye3D ..> FisheyeMeshGenerator : uses
-    Fisheye3DMulti ..> FisheyeMeshGenerator : uses
 ```
 
 ## Notes on scope
