@@ -17,6 +17,7 @@ import { G711AudioDecoder, type G711Mime } from '../../../listen/decoder/G711Aud
 import { G726xAudioDecoder } from '../../../listen/decoder/G726xAudioDecoder';
 import { defaultRealMseCodecString } from '../../../util/codecString';
 import { parseAvcConfigurationRecord, buildAvc1CodecString, type AvcConfigurationRecord } from '../../../util/avcConfigParser';
+import { declareNoReorder, declareNoReorderInSample } from '../../../util/h264NoReorder';
 import type { MediaStreamVideoTrackGenerator } from '../../../types/mediaStreamTrackGenerator';
 
 /** See `RTSPOverWebSocket.ts`'s `audioencodermode` attribute/property and
@@ -1728,7 +1729,10 @@ export class VideoTagPlayer extends VideoPlayer {
 
     this.setNalLength(nalUnitIndex, length - nalUnitIndex - this.prefixSize, frameData);
 
-    return new Uint8Array(frameData);
+    // The SPS repeated inside the frames overrides the one of the init segment (setVideoInfo()), so both
+    // have to say the same.
+    const sampleData = new Uint8Array(frameData);
+    return codecType === 'H264' ? declareNoReorderInSample(sampleData) : sampleData;
   }
 
   private initBaseNTPTimestamp(videoTimestamp: TimestampData): void {
@@ -2010,9 +2014,10 @@ export class VideoTagPlayer extends VideoPlayer {
   }
 
   private createVideoSample(streamData: VideoStreamData, videoInfo: VideoInfo, isEncoderSourced: boolean = false): void {
+    const frameData = this.createSampleFrameData(streamData.frameData, streamData.codecType, isEncoderSourced);
     const sample: VideoSample = {
-      size: streamData.frameData.byteLength,
-      frameData: this.createSampleFrameData(streamData.frameData, streamData.codecType, isEncoderSourced),
+      size: frameData.byteLength,
+      frameData,
       frameInfo: videoInfo,
       timeStamp: streamData.timeStamp as TimestampData,
       frameDuration: 0
@@ -3752,7 +3757,7 @@ export class VideoTagPlayer extends VideoPlayer {
     };
 
     if (codecType === 'H264') {
-      videoInfoBox.sps = [videoinfo.spsPayload];
+      videoInfoBox.sps = [videoinfo.spsPayload && declareNoReorder(videoinfo.spsPayload)];
       videoInfoBox.pps = [videoinfo.ppsPayload];
       videoInfoBox.profileIdc = videoinfo.profileIdc as number;
       videoInfoBox.profileCompatibility = 0;

@@ -19,6 +19,7 @@ subsystem's documentation — data structures, timing, and math utilities.*
 | 2026-12-15 | Added the fisheye **Dewarp** context-menu group: `RTSPOverWebSocket.fisheye` (lens: `{ fov, projection, mount, circle }`) shows it, `fisheyeDewarpMode` selects a layout (Original/Dewarp/Panorama/Double Panorama/Quad/Rotate/Hemisphere/1O+3R/1O+8R/4R), `changefisheyedewarp` reports changes. Drawn by the new `FisheyeDewarpView` (WebGL1, one fragment shader, no three.js) from the DOM-free math in `fisheyeDewarp.ts` (vitest-covered, including a proof that no view is a mirror image). `Fisheye3D`/`Fisheye3DMulti` are unchanged. See the `fisheyeDewarp.ts` / `FisheyeDewarpView` entries below. |
 | 2026-09-08 | Full-`src/player` memory-leak audit: found (not fixed — see `Fisheye3DMulti`'s own updated Method Analysis above for why) that `Fisheye3DMulti` has no `stop()`/`destroy()` at all, so its six `document`/`window` listeners are never removable, on top of its already-documented unstoppable render loop. Confirmed unused by `wisenet-camera-discovery` (the app whose reports drove this audit), so not the cause of any leak reported so far. See `MEMORY.md` for the full audit writeup covering every file checked. |
 | 2026-12-22 | Added `fullscreen.ts` (REQ-PLY-149 / issue #6): standard-first fullscreen detection, request/exit with swallowed rejections, and the F11 shortcut rule. |
+| 2026-12-30 | Added `h264NoReorder.ts` (`declareNoReorder`/`declareNoReorderInSample`, REQ-PLY-152). |
 
 ---
 
@@ -69,6 +70,7 @@ Everything here is exported from the `util/` barrel, [`src/player/util/index.ts`
   [`getElementByAttributeValue`](#getelementbyattributevalue-utilgetelementbyattributevaluets),
   [`hex.ts`](#hexts-utilhexts), [`indexOfMulti`](#indexofmulti-utilindexofmultits)
 - MSE codec strings: [`avcConfigParser.ts`](#avcconfigparserts-utilavcconfigparserts) (new, 2026-09-03)
+- H.264 header: [`h264NoReorder.ts`](#h264noreorderts-utilh264noreorderts) (new, 2026-12-30)
 - Diagnostics: [`debugLog.ts`](#debuglogts-utildebuglogts) (new, 2026-09-04)
 
 All of these are ported from the legacy player's `Util/util` grab-bag module (or, for the fisheye files, from
@@ -1123,6 +1125,34 @@ Added 2026-09-03, alongside MJPEG's new `WebCodecsVideoEncoder`-based real-MSE t
 - **Relations & Data Flow** — Consumed only by `VideoTagPlayer.ts` (`video/player/video/`,
   documented in `05-video-tag-player.md`); produces data for `vendor/mp4Generator`'s
   `Mp4VideoTrackInfo` shape (`09-mp4-container-generation.md`) but never calls into it directly.
+
+---
+
+### `h264NoReorder.ts` (`util/h264NoReorder.ts`)
+
+*New, 2026-12-30 (REQ-PLY-152). Lets the browser's decoder show each H.264 frame at once instead of waiting for
+frames that might belong before it.*
+
+- **Structure** — Two exported functions, `declareNoReorder(sps: Uint8Array): Uint8Array` and
+  `declareNoReorderInSample(sample: Uint8Array): Uint8Array`, on a small private bit reader. It does not use
+  `H264SPSParser`, because it needs bit positions, which that class does not keep.
+
+- **Method Analysis.**
+  - `declareNoReorder(sps)` — reads the SPS up to `bitstream_restriction_flag`, copies those bits and writes the
+    flag and its fields anew: `max_num_reorder_frames = 0`, `max_dec_frame_buffering` = the number of reference
+    frames (at least 1), and values without a limit for the rest. An SPS without a VUI gets one that has only
+    this part. It returns **the same array** when the SPS already has the information, allows more than one
+    reference frame (the stream could have B-frames), or cannot be read exactly to its trailing bits.
+  - `declareNoReorderInSample(sample)` — the same for every SPS in a sample of NAL units with 4-byte lengths, with
+    the length corrected. Returns the same array when nothing changes.
+  - Limit: a stream with one reference frame could in theory still send a picture that is shown earlier than the
+    one before it. No camera is known to do so.
+
+- **Call Stack** — `VideoTagPlayer.setVideoInfo()` and `VideoTagPlayer.createSampleFrameData()`
+  (`05-video-tag-player.md`).
+
+- **RFC / Standard References** — ITU-T H.264 §7.3.2.1.1 (SPS), §7.4.1 (emulation prevention), §A.3.1 and
+  Table A-1 (`MaxDpbFrames`), §E.1.1/§E.2.1 (VUI, `bitstream_restriction_flag` and what is assumed without it).
 
 ---
 
