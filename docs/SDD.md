@@ -14,6 +14,7 @@ responsibilities, public interface, and design notes, one entry per class.*
 | 2026-08-26 | Point `VideoTagPlayer`'s entry at the new box-level MP4 container generation doc |
 | 2026-08-26 | Note the PO Token/`deno`/`mweb`-client YouTube fetch changes (`e9a7e70`) as out of this document's scope |
 | 2026-12-15 | Added the fisheye **Dewarp** context-menu group: `RTSPOverWebSocket.fisheye` (lens: `{ fov, projection, mount, circle }`) shows it, `fisheyeDewarpMode` selects a layout (Original/Dewarp/Panorama/Double Panorama/Quad/Rotate/Hemisphere/1O+3R/1O+8R/4R), `changefisheyedewarp` reports changes. Drawn by the new `FisheyeDewarpView` (WebGL1, one fragment shader, no three.js) from the DOM-free math in `fisheyeDewarp.ts` (vitest-covered, including a proof that no view is a mirror image). `Fisheye3D`/`Fisheye3DMulti` are unchanged. |
+| 2026-12-31 | Removed `Fisheye3D`/`Fisheye3DMulti` and the `three` dependency (GHSA-fq6p-x6j3-cmmq): nothing in `src/player` used them |
 
 ---
 
@@ -3331,89 +3332,6 @@ Computes HTTP/RTSP Digest authentication responses (RFC 2617) and formats the re
 
 ---
 
-### `Fisheye3D`
-
-**File:** `src/player/util/FishEye3D.ts`
-**Type:** Class
-
-**Purpose**
-Drives a THREE.js scene that dewarps a fisheye camera video/canvas feed onto a hemispherical mesh, with mouse/wheel pan-tilt-zoom controls and a render loop, for the single-camera "wall"/"ceiling" mount fisheye view.
-
-**Responsibilities**
-- `init()` builds the camera, scene, dewarping mesh geometry (via `FisheyeMeshGenerator`), video/canvas texture, renderer, and registers pointer/wheel/resize listeners.
-- Tracks pan (`lon`/`lat`), projection (`phi`/`theta`), zoom (`distance`, `fov`) state driven by mouse/wheel event handlers.
-- `animate`/`start`/`stop` manage a `requestAnimationFrame` render loop.
-- `update()` recomputes camera position/orientation each frame from the current pan/zoom state and renders the scene.
-- Exposes `mesh` (debug wireframe overlay), `mount` (wall/ceiling mode), and `fisheyeview` (toggles fisheye vs. dewarped view, saving/restoring the prior camera pose) as accessor properties.
-
-**Structure**
-- Extends: —
-- Implements: —
-- Subordinates (creates/uses): `FisheyeMeshGenerator` (from `fishEyeMesh.ts`) to build the dewarping mesh geometry; `THREE.*` (external, pinned to `three@0.84.0`)
-- Used by: — (exported via `util/index.ts` barrel only; no other file in `src/player` currently imports/instantiates `Fisheye3D`)
-
-**Public interface**
-
-| Member | Signature | Description |
-|---|---|---|
-| `constructor` | `(rendererFactory?: () => THREE.WebGLRenderer)` | injectable renderer factory (defaults to `new THREE.WebGLRenderer()`) |
-| `init` | `(videoElement: FisheyeTextureSource, container: HTMLElement, background?): void` | builds scene/mesh/renderer, attaches listeners |
-| `start` / `stop` | `(): void` | begin/end the render loop |
-| `update` | `(): void` | per-frame camera update + render |
-| `mesh` | getter/setter `unknown` | toggles a debug wireframe overlay of the dewarping mesh |
-| `mount` | getter/setter `FisheyeMountMode ('wall' \| 'celling')` | wall vs. ceiling camera orientation mode |
-| `fisheyeview` | getter/setter `boolean` | raw fisheye vs. dewarped view toggle |
-| `lens` | getter/setter `FisheyeLensOptions` (`{ fov?: number; projection?: FisheyeProjection }`) | lens model for the dewarping mesh; default equidistant 170° (legacy). Read by `init()`, so set it before `init()`; the setter validates eagerly (`RangeError`) |
-
-**Key data**
-- `storedValue: FisheyeStoredView | null` — saved lon/lat/phi/theta/distance, restored when leaving fisheye view.
-- `distance`/`fov`/`lon`/`lat`/`phi`/`theta` — live camera pan/zoom state driven by pointer events.
-
-**Design notes**
-- Two confirmed real legacy bugs are preserved as-is rather than fixed, both reproduced as `ReferenceError`s via a local `undefinedGlobalError()` helper: (1) `update()`'s canvas-texture branch (`this.tex` set) reads an undeclared global `livecanvas`, so it throws on every frame once a canvas (non-video) texture is in use; (2) the `mount` setter's invalid-mode branch throws a `FisheyeError` class that is never defined anywhere in the codebase.
-- Pinned to `three@0.84.0` (exact version) because the code targets the pre-`BufferGeometry` THREE API (`THREE.Geometry`, `Face3`, `AxisHelper`, `RGBFormat`, `BufferGeometry.fromGeometry`), all removed in modern three.js.
-- `console.*` calls from the legacy source are not reproduced.
-
----
-
-### `Fisheye3DMulti`
-
-**File:** `src/player/util/FishEye3DMulti.ts`
-**Type:** Class
-
-**Purpose**
-A cylindrical-panorama variant of `Fisheye3D` for a multi-camera stitched view, rendered into a fixed `#mi-full-camera` DOM element.
-
-**Responsibilities**
-- `init()` locates the `#mi-full-camera` container, builds camera/scene, generates a cylindrical mesh via the module-local `buildCylindricalMesh()` (not `fishEyeMesh.ts` — see Design notes), builds the video/canvas texture, and registers document-level pointer/wheel/resize listeners.
-- Tracks pan/zoom state (`lon`/`lat`/`phi`/`theta`/`distance`/`fov`) via mouse/wheel handlers, structurally similar to `Fisheye3D` but with different clamping constants.
-- `animate` drives a `requestAnimationFrame` render loop (with no stop mechanism — see Design notes).
-- `update()` recomputes camera position/orientation and renders each frame.
-
-**Structure**
-- Extends: —
-- Implements: —
-- Subordinates (creates/uses): module-local `buildCylindricalMesh()` helper (own inline mesh generator); `THREE.*` (external, pinned to `three@0.84.0`)
-- Used by: — (exported via `util/index.ts` barrel only; no other file in `src/player` currently imports/instantiates `Fisheye3DMulti`)
-
-**Public interface**
-
-| Member | Signature | Description |
-|---|---|---|
-| `constructor` | `(rendererFactory?: () => THREE.WebGLRenderer)` | injectable renderer factory |
-| `init` | `(videoElement: FisheyeMultiTextureSource): void` | builds scene/mesh/renderer against `#mi-full-camera`; no-ops if that element is absent |
-| `animate` | `(): void` | starts/continues the render loop (see Design notes — cannot be stopped) |
-| `update` | `(): void` | per-frame camera update + render |
-
-**Design notes**
-- Unlike `Fisheye3D`, this class does **not** use `fishEyeMesh.ts`'s `FisheyeMeshGenerator`/`GridMesh`/`MeshVertex`/`FisheyeConfig`: the legacy source defines byte-for-byte duplicates of those classes but its `init()` builds the mesh with its own inline cylindrical-panorama generator instead (`var g = new GEN();` is commented out in legacy) — ported here as `buildCylindricalMesh()`.
-- Confirmed real bug preserved: `onWindowResize` reads a bare `container` identifier never declared in its own scope or the enclosing class scope (only inside `init()`'s function-local `var container` in legacy) — reproduced as a `ReferenceError` via the same `undefinedGlobalError()` pattern used in `FishEye3D.ts`.
-- Legacy never stores the `requestAnimationFrame` handle (no `animateId`, unlike `Fisheye3D`), so once `animate()` starts there is no way to stop the render loop — preserved as-is.
-- A `minimapCamera` is constructed and added to the scene but never actually rendered to (the legacy minimap render pass — `cameraHelper`/`renderer.setViewport(...)`/second `render()` call — is dead code); it's kept only as an inert scene member.
-- Pinned to `three@0.84.0` for the same pre-`BufferGeometry` API reasons as `Fisheye3D.ts`.
-
----
-
 ### `fisheyeDewarp.ts` (functions)
 
 **File:** `src/player/util/fisheyeDewarp.ts`
@@ -3481,7 +3399,6 @@ The WebGL1 overlay `<canvas class="fisheye-dewarp-view">` that draws the current
 | `destroy` | `(): void` | stops the loop, removes listeners and the canvas, frees GL objects |
 
 **Design notes**
-- Independent of `Fisheye3D`/`Fisheye3DMulti` (three@0.84 meshes, single view, and both preserve legacy `ReferenceError`s — e.g. `Fisheye3D` throws `livecanvas is not defined` on a canvas source, which is this element's default renderer).
 - z-index 1 inside the wrapper: above the video and `.video-container`, below the statistics/minimap panels (1000) and the context menu (10000) — the user's own panels stay on top.
 - `preserveDrawingBuffer: true` so the result can be captured/read back. The *source* renderer canvas has no `preserveDrawingBuffer`: measured in Chromium, it reads back correctly in the drawing task and the next frame but blank (0,0,0,0) two frames later without a new draw, so reading it from rAF flashed black between 30fps frames. Hence the same-task upload on `rtspframedrawn` (TC-70 in wisenet-camera-discovery fails without it).
 
@@ -3771,7 +3688,7 @@ A single 5-component vertex (2D texture UV plus 3D XYZ position) used throughout
 - Extends: —
 - Implements: —
 - Subordinates (creates/uses): —
-- Used by: `GridMesh` (creates/mutates `MeshVertex` instances while generating the mesh); consumed transitively by `Fisheye3D` (`FishEye3D.ts`) via `FisheyeMeshGenerator`
+- Used by: `GridMesh` (creates/mutates `MeshVertex` instances while generating the mesh)
 
 **Public interface**
 
@@ -3881,16 +3798,16 @@ Generates a triangulated hemispherical mesh (positions + texture UVs) that dewar
 **Type:** Class
 
 **Purpose**
-Top-level entry point that builds a ready-to-render fisheye dewarping mesh (as flat `Float32Array` position/UV buffers) for a given texture resolution, used directly by `Fisheye3D` to construct its THREE.js geometry.
+Top-level entry point that builds a ready-to-render fisheye dewarping mesh (as flat `Float32Array` position/UV buffers) for a given texture resolution.
 
 **Responsibilities**
-- `generateVertices(resol, lens?)` builds a `FisheyeConfig` centered on the texture (radius = `resol / 2`; lens FOV/projection from `lens`, default equidistant 170°) and a `GridMesh`, generates the mesh at a fixed step (`124.0`), then repacks the resulting triangle data into `position`/`textureCoords` `Float32Array`s consumed directly by THREE.js buffer geometry construction.
+- `generateVertices(resol, lens?)` builds a `FisheyeConfig` centered on the texture (radius = `resol / 2`; lens FOV/projection from `lens`, default equidistant 170°) and a `GridMesh`, generates the mesh at a fixed step (`124.0`), then repacks the resulting triangle data into `position`/`textureCoords` `Float32Array`s, ready for a vertex buffer.
 
 **Structure**
 - Extends: —
 - Implements: —
 - Subordinates (creates/uses): `FisheyeConfig`, `GridMesh`
-- Used by: `Fisheye3D` (`src/player/util/FishEye3D.ts`, `init()` calls `generateVertices(RESOL, this.lens)` and reads back `mNumTriangles`/`position`/`textureCoords` to build its THREE.js geometry). Confirmed **not** used by `Fisheye3DMulti`, which builds its own inline cylindrical mesh instead (see `Fisheye3DMulti`'s Design notes).
+- Used by: — (exported via `util/index.ts` and unit-tested; no caller in `src/player`)
 
 **Public interface**
 
@@ -3902,4 +3819,4 @@ Top-level entry point that builds a ready-to-render fisheye dewarping mesh (as f
 | `textureCoords` | `Float32Array` | flat UV coordinates, 6 floats per triangle (2 per vertex) |
 
 **Design notes**
-- The repacking loop deliberately reorders the `GridMesh` triangle layout (which interleaves xyz+uv per vertex) into separate contiguous position/UV arrays, matching what `THREE.Geometry`/`Face3`/`Vector2`/`Vector3` construction expects in `Fisheye3D.init()`.
+- The repacking loop deliberately reorders the `GridMesh` triangle layout (which interleaves xyz+uv per vertex) into separate contiguous position/UV arrays.

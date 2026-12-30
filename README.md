@@ -609,15 +609,6 @@ control; `.env` itself is gitignored.
 
 ## Milestones
 
-- **Upgrade `three` past `0.84.0` (pending).** `three@0.84.0` has a known high-severity denial-of-service advisory,
-  but it's pinned to that exact version deliberately: `src/player/util/FishEye3D.ts` and `FishEye3DMulti.ts` (the
-  fisheye camera dewarp rendering) depend on APIs removed from three.js in later releases — `THREE.Geometry`,
-  `THREE.Face3`, `THREE.AxisHelper`, `THREE.RGBFormat`, `BufferGeometry.fromGeometry`, `THREE.Math.degToRad`.
-  Upgrading requires rewriting that mesh-construction/rendering code against modern `BufferGeometry`-based APIs, and
-  there's no visual-regression test for the fisheye dewarp output — only structural/unit tests — so the rendered
-  result can't be verified automatically. On hold until that rewrite can be checked against a real fisheye camera
-  feed in a browser.
-
-See [docs/ROADMAP.md](docs/ROADMAP.md) for the full, currently-tracked milestone list (this entry plus others).
+See [docs/ROADMAP.md](docs/ROADMAP.md) for the full, currently-tracked milestone list.
 
 ![license-image](https://img.shields.io/badge/license-HanwhaVision%201.0-blue.svg?style=flat) [license-url](LICENSE.txt)

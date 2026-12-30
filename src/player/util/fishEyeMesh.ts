@@ -5,11 +5,9 @@
  * lens dewarping, with zero THREE.js/DOM dependency, extracted into one
  * shared module (DRY) rather than kept duplicated.
  *
- * Only `Fisheye3D` (fishEye3D) actually uses this — confirmed via
- * `Fisheye3DMulti`'s own `init()` (fishEye3D_multi), which builds its mesh
- * with its own inline cylindrical-panorama generator instead (the `var g =
- * new GEN()` call is commented out there) — so in that file this entire
- * class hierarchy is dead code, and is not ported as part of Fisheye3DMulti.
+ * The three.js classes that drew this mesh were removed (MEMORY.md, "three.js
+ * removed"). The element's Dewarp menu uses only the lens projections from
+ * here; the mesh classes stay exported and tested, without a caller here.
  *
  * Method names (`GetCenterX`, `ClipToCircle`, ...) keep their original
  * PascalCase/Java-SDK-style naming rather than being renamed to camelCase:
@@ -63,7 +61,7 @@ export type FisheyeProjection = 'equidistant' | 'stereographic' | 'equisolid' | 
 
 export const FISHEYE_PROJECTIONS: readonly FisheyeProjection[] = ['equidistant', 'stereographic', 'equisolid', 'orthographic'];
 
-/** Lens settings accepted by `FisheyeMeshGenerator.generateVertices()` and `Fisheye3D.lens`. */
+/** Lens settings accepted by `FisheyeMeshGenerator.generateVertices()`. */
 export interface FisheyeLensOptions {
   /** Full field of view across the image circle, in degrees. Default 170 (the legacy hardcoded value). */
   fov?: number;

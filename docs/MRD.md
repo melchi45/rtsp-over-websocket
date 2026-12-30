@@ -12,6 +12,7 @@
 | 2026-08-04 | Harden the YouTube demo pipeline (yt-dlp staleness, graceful shutdown, keyframe gating) and add project docs (initial version) |
 | 2026-08-26 | Added Title/Abstract/Version/Author/History metadata header |
 | 2026-08-26 | Note `deno`/`bgutil-ytdlp-pot-provider` in the external-tools constraint (`e9a7e70`) |
+| 2026-12-31 | Removed `Fisheye3D`/`Fisheye3DMulti` and the `three` dependency (GHSA-fq6p-x6j3-cmmq): nothing in `src/player` used them |
 
 ---
 
@@ -98,13 +99,10 @@ testable without any camera hardware.
   provider, sessions still work for videos that don't need them, but most modern videos fail with a `403`.
 - The legacy parity test suite assumes a `legacy-player` git submodule is checked out; it is not always present,
   and tests depending on it fail with `ENOENT` (not a logic failure) when it's absent.
-- `three@0.84.0` is pinned deliberately due to a fisheye-dewarp rendering dependency on removed APIs — see
-  [README.md](../README.md#milestones) for the tracked upgrade blocker.
 
 ## 9. Risks
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
 | YouTube changes break `yt-dlp` extraction | Demo pipeline (not the player itself) stops reaching `live` | Documented in README as an environment gotcha; `yt-dlp` update path (standalone binary over apt package) is called out explicitly |
-| `three@0.84.0` DoS advisory | Real security exposure if the fisheye dewarp path is reachable from untrusted input | Tracked as an open milestone in README; requires a rewrite against modern `BufferGeometry` APIs before upgrading |
 | Legacy quirk misidentified as a bug and "fixed" | Silent behavioral regression for real consumers relying on the quirk | Parity tests + explicit inline documentation of every preserved quirk (see `CLAUDE.md`) |
