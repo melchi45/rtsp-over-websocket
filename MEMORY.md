@@ -7968,7 +7968,8 @@ channels lost 0-36% of their frames, different on every connection, without load
   arrive" predicted 95% of the recorded frames correctly as shown or dropped.
 - **Not the cause:** the difference between smoothed decode times and the camera's display times. Making the two
   equal by smoothing the display times made it worse (21% against 0.4%).
-- Changing only the init segment is not enough: the SPS inside the I-frames overrides it.
+- The camera repeats the SPS inside its I-frames and a decoder takes the newest one, so both copies are changed.
+  Changing only the init segment was not tried.
 - The camera sends several versions of its SPS (other HRD values) within one connection, so nothing may assume
   that the SPS stays the same.
 - To test it, move `currentTime` 0.25 s forward: 28% dropped before the change, 1% after it.
