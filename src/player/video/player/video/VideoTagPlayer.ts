@@ -89,6 +89,10 @@ const MAX_PLAYBACK_DIFF = 1500;
 // Live (REQ-PLY-151): the furthest apart, in TIME_SCALE units (2 s), the audio
 // and video positions may be before the camera's two clocks count as unrelated.
 const MAX_LIVE_AUDIO_OFFSET = 20000;
+// REQ-PLY-155, see correctDecodeClock(). TIME_SCALE units.
+const DECODE_CLOCK_WINDOW = 16; // pictures; more than any reordering
+const DECODE_CLOCK_TOLERANCE = 1000; // 100 ms
+const DECODE_CLOCK_MAX_ERROR = 600000; // 60 s; beyond it the camera's clock jumped
 const MAX_CUE_COUNT = 100;
 const PREFIX_SIZE = 4;
 // Roughly a 2s GOP at a common ~30fps MJPEG source -- MJPEG itself has no
@@ -398,6 +402,8 @@ export class VideoTagPlayer extends VideoPlayer {
    * measured on the same origin as baseVideoTime (a running sum of frameDuration values).
    * See getVideoCompositionTimeOffset(). */
   private presentationBaseRtpTimestamp: number | null = null;
+  /** Composition time offsets of the last live samples, see correctDecodeClock(). */
+  private recentCompositionOffsets: number[] = [];
   private boxStartTime: number[] = [];
   private lastBoxSize = 0;
   private fileName = '';
@@ -1746,6 +1752,7 @@ export class VideoTagPlayer extends VideoPlayer {
     this.baseAudioTime = 0;
     this.baseVideoTime = 0;
     this.presentationBaseRtpTimestamp = null;
+    this.recentCompositionOffsets = [];
     this.baseNTPTimestamp = videoTimestamp.utcTimeStamp
       ? videoTimestamp.utcTimeStamp
       : (videoTimestamp.timestamp as number) * 1000 + (videoTimestamp.timestamp_usec as number);
@@ -1788,6 +1795,42 @@ export class VideoTagPlayer extends VideoPlayer {
     }
 
     return presentationTime - decodeTime;
+  }
+
+  /**
+   * REQ-PLY-155: what to add to the duration of a live sample so that the decode clock keeps to the
+   * presentation clock.
+   *
+   * The decode clock is a sum of durations that are not always the real intervals (a mean cut to whole
+   * milliseconds for uneven pictures, 1 s at most for a gap), so it drifted without limit: 36 s in a session
+   * of about 50 minutes. Audio is placed by it and a recording is written with it. Only what EVERY recent
+   * offset has in common is drift; reordered pictures (B-frames) differ among themselves and keep theirs.
+   */
+  private correctDecodeClock(compositionTimeOffset: number, frameDuration: number): number {
+    const offsets = this.recentCompositionOffsets;
+    offsets.push(compositionTimeOffset);
+    if (offsets.length > DECODE_CLOCK_WINDOW) {
+      offsets.shift();
+    }
+    if (offsets.length < DECODE_CLOCK_WINDOW || this.localSpeedValue !== 1) {
+      return 0;
+    }
+    const behind = Math.min(...offsets);
+    const ahead = Math.max(...offsets);
+    if (behind > DECODE_CLOCK_MAX_ERROR || ahead < -DECODE_CLOCK_MAX_ERROR) {
+      return 0;
+    }
+    // In small steps: a sample lasts a tenth as long at least, and twice as long at most.
+    let correction = 0;
+    if (behind > DECODE_CLOCK_TOLERANCE) {
+      correction = Math.min(behind - DECODE_CLOCK_TOLERANCE, frameDuration);
+    } else if (ahead < -DECODE_CLOCK_TOLERANCE) {
+      correction = -Math.min(-ahead - DECODE_CLOCK_TOLERANCE, Math.floor(frameDuration * 0.9));
+    }
+    if (correction !== 0) {
+      this.recentCompositionOffsets = offsets.map((offset) => offset - correction);
+    }
+    return correction;
   }
 
   private initBaseAudioTime(audioTimestamp: TimestampData): boolean {
@@ -2048,6 +2091,7 @@ export class VideoTagPlayer extends VideoPlayer {
       this.preVideoFrameData = this.getVideoFrameDuration(streamData, videoInfo, this.preVideoFrameData);
       sample.frameDuration = this.preVideoFrameData.frameDuration;
       sample.compositionTimeOffset = this.getVideoCompositionTimeOffset(streamData);
+      sample.frameDuration += this.correctDecodeClock(sample.compositionTimeOffset, sample.frameDuration);
       if (this.dummyAudio) {
         this.makeDummyAudio(sample.frameDuration);
       } else {

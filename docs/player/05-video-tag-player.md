@@ -64,6 +64,7 @@ that file's Context note for why.*
 | 2026-12-28 | REQ-PLY-151: `initBaseAudioTime()` starts Live audio at the video position when the camera's audio clock is more than 2 s from its video clock (video froze before). |
 | 2026-12-30 | REQ-PLY-152: the H.264 SPS given to the browser says that no frame is reordered, when it left that open and allows one reference frame (`util/h264NoReorder.ts`). The decoder held up to 0.6 s of frames back before. |
 | 2026-12-31 | REQ-PLY-153: `setMediaCallback()` gives a host the samples that go into the `SourceBuffer`. |
+| 2026-12-31 | REQ-PLY-155: `correctDecodeClock()`. |
 | 2026-12-31 | REQ-PLY-154: `setMediaCallback()` asks the MJPEG encoder for a key frame. |
 
 ---
@@ -1073,6 +1074,8 @@ sequenceDiagram
   encoders don't use B-frames for low-latency streaming, so `video`-tag mode against a real camera
   was never affected.
 
+- `correctDecodeClock(compositionTimeOffset, frameDuration)` (private, live-mode only, REQ-PLY-155) returns what `createVideoSample()` adds to the
+  duration, so that `baseVideoTime` follows the RTP time. Only what all of the last 16 offsets have in common counts, so B-frame offsets stay.
   Fixed with real ISOBMFF composition-time-offsets rather than a source-side workaround:
   `getVideoCompositionTimeOffset(streamData)` (private, live-mode only) computes, per sample,
   `presentationTime - decodeTime` where `presentationTime` is this sample's own `rtpTimestamp`
