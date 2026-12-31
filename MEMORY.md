@@ -8007,3 +8007,8 @@ it is placed again at the decode clock each time the two are 2 s apart (REQ-PLY-
 
 The durations are corrected, not the way they are measured: that also feeds `delay` and the statistics. Subtracting the first offset in the recorder would
 have hidden it at the start of a file only. **Not checked with a real camera yet.**
+
+## `decodedBytesDecodedPerSec` is a running total (REQ-PLY-156, 2026-12-31)
+
+It is `webkitVideoDecodedByteCount`, in spite of its name; the statistics panel added it up every second and showed a Total far too high. For the bandwidth
+of a stream use the new `recv` statistics, counted in `Transport`, and not the decoded bytes: those have no audio and no metadata.

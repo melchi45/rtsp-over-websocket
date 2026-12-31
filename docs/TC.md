@@ -8,6 +8,7 @@
 
 | Date | Change |
 | --- | --- |
+| 2026-12-31 | Added TC-PLY-156 for REQ-PLY-156. |
 | 2026-12-31 | Added TC-PLY-155 for REQ-PLY-155. |
 | 2026-12-31 | Added TC-PLY-154 for REQ-PLY-154 (same file as TC-PLY-153). |
 | 2026-12-31 | Added TC-PLY-153 for REQ-PLY-153 (`video/player/video/VideoTagPlayer.mediaCallback.test.ts`). |
@@ -219,6 +220,7 @@ Legend: **Auto** = covered by an existing automated test · **Manual** = exercis
 | TC-PLY-149e | REQ-PLY-149 | jsdom; the player is the fullscreen element | `keyup` F11 on `document` | One `exitFullscreen()`. `util/fullscreen.test.ts` covers the key rules (editable targets, `defaultPrevented`, focus) with plain objects. |
 | TC-PLY-150 | REQ-PLY-150 | jsdom; one player with a stub transport and `GMT = 9` | Timestamp 16:48:15; `stop()`; set `startTime` 18:36:32; timestamp 16:48:16 (late frame); clear the suspension (as `play()` does); timestamp 18:36:33 | After the late frame `_localTimestamp` stays `null`, `currentTimestamp` equals `startTime`, no `timestamp` event; after the suspension is cleared both update and one event is dispatched. Without the fix `_localTimestamp` becomes 01:48:16 local. |
 | TC-PLY-151 | REQ-PLY-151 | `VideoTagPlayer` timing fields only; first video frame at a fixed UTC time | First audio frame 29 s before, 30 s after, 650 ms after and 100 ms before it in Live; 29 s before it in Playback | 29 s and 30 s: audio starts at the video position and the next frame is accepted. 650 ms: placed by the clock. 100 ms before: skipped, as before. Playback: unchanged. `video/player/video/VideoTagPlayer.audioClock.test.ts`. |
+| TC-PLY-156 | REQ-PLY-156 | `RTSPOverWebSocket.received.test.ts`: one event for each second with received data or none; nothing without numbers; the panel's total |
 | TC-PLY-155 | REQ-PLY-155 | `VideoTagPlayer.decodeClock.test.ts`: an hour of pictures 33 or 67 ms apart (offset stays under 0.4 s; 29.7 s without the fix) with unchanged presentation times; even pictures; a gap; reordered pictures; a clock that jumps by an hour |
 | TC-PLY-154 | REQ-PLY-154 | `VideoTagPlayer.mediaCallback.test.ts`: the picture after `setMediaCallback(callback)` is encoded as a key frame, the ones after it are not; `null` asks for none |
 | TC-PLY-153 | REQ-PLY-153 | `VideoTagPlayer.mediaCallback.test.ts`: samples with times, durations and key frames as in the segment; a late callback gets the init segment, `null` ends it; a callback that throws and a full queue disturb nothing; the router passes it to the running player |
