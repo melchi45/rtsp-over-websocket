@@ -9,6 +9,7 @@ test cases.*
 
 | Date | Change |
 | --- | --- |
+| 2026-12-31 | Added REQ-PLY-156: a `statistics` event with the received data. |
 | 2026-12-31 | Added REQ-PLY-155: the decode clock of Live video keeps to its presentation clock. |
 | 2026-12-31 | Added REQ-PLY-154: an MJPEG stream gives a key frame when `mediaCallback` is set. |
 | 2026-12-31 | Added REQ-PLY-153: `mediaCallback`, the shown video and audio as MP4 samples. |
@@ -685,6 +686,10 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `util/fullscreen.ts`. **Behavior change for hosts:** a host that answers `changefullscreen` by writing
   `fullscreen = !fullscreen` (wisenet-camera-discovery's FR-11.1, kept from its legacy page) now exits
   fullscreen right after entering it, because the setter acts; such a host must drop that echo.
+- **REQ-PLY-156** *(added 2026-12-31)*: Once a second while its connection is open, the element MUST dispatch `statistics` with
+  `detail.statistics = { type: 'recv', bits, totalBits }`: what the WebSocket received in the last second and since it was opened, with video,
+  audio, metadata and RTSP. The decoded bytes of `type: 'fps'` have the video only and exist only with a `<video>`. A listener that knows
+  only the other types is not affected. The **Total** of the statistics panel MUST be the video's running total (it was a sum of totals).
 - **REQ-PLY-155** *(added 2026-12-31)*: In Live at normal speed, the decode clock MUST NOT drift away from the presentation clock (the RTP
   time) without limit. The durations are not always the real intervals: a mean cut to whole milliseconds for uneven pictures, 1 s at most for a
   gap. The difference reached 36 s in a session of about 50 minutes (wisenet-camera-discovery issue #183): audio is placed by the decode clock,

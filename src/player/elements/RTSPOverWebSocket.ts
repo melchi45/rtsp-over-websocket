@@ -6191,7 +6191,8 @@ export class RTSPOverWebSocket extends HTMLElement {
         }
 
         if (statistics.decodedBytesDecodedPerSec !== undefined) {
-          this.totalDecodedBytes += statistics.decodedBytesDecodedPerSec;
+          // Despite its name the running total of the <video> (webkitVideoDecodedByteCount), so not added up.
+          this.totalDecodedBytes = statistics.decodedBytesDecodedPerSec;
           if (this.rateTotalElement !== null && this.rateTotalElement !== undefined) {
             this.rateTotalElement.textContent = 'Total ' + formatBytes(this.totalDecodedBytes);
           }
@@ -6411,6 +6412,11 @@ export class RTSPOverWebSocket extends HTMLElement {
 
     if (this.totalRecvElement !== null && this.totalRecvElement !== undefined && recv.total !== undefined) {
       this.totalRecvElement.textContent = 'total: ' + formatBytes(recv.total / 8);
+    }
+
+    // REQ-PLY-156: what the network really carried, unlike the decoded bytes of 'fps'.
+    if (recv.current !== undefined && recv.total !== undefined) {
+      this.dispatch('statistics', { statistics: { type: 'recv', bits: recv.current, totalBits: recv.total } });
     }
   }
 
