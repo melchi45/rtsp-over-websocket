@@ -63,6 +63,7 @@ that file's Context note for why.*
 | 2026-09-10 | Fixed a real bug reported directly by the user, root-caused together via `console.trace()` diagnostics added to `StreamPlayer.ts`/`RTSPOverWebSocket.ts`: clicking Mute -> Unmute -> Mute (Live mode) on an Opus-audio camera triggered a full, unexplained RTSP TEARDOWN+reconnect. `mute()`/`unmute()` themselves are local-only (confirmed via the diagnostics — no `open()`/`close()` ever appeared in their call stack); the reconnect always originated from `RTSPOverWebSocket.ts`'s error-driven `stop()`+`play()` retry (error code `0x030A`), thrown from this class's `appendSegmentToSourceBuffer()`'s `sourceBuffer.appendBuffer()` call. Root cause: `ControlVolume()`'s mute branch set `dummyAudio = true` in addition to `videoElement.muted = true` (the latter already fully silences output on its own) — `dummyAudio` means "no real audio data is available" (its other writers: the initial default before the first real sample, and `onWaitingPackets()` on genuine packet loss), not "the user muted it," and the camera keeps sending real RTP audio regardless of local mute state. `onAudioData()` resets `dummyAudio` back to `false` on the very next real sample, so the mute-forced `true` only ever won a brief race — but if a video segment got built in that window, `makeDummyAudio()` fabricates an **AAC**-coded dummy sample (hardcoded, see its own comment) and muxes it into the audio track regardless of the actual negotiated codec — this camera's was Opus (confirmed from its real DESCRIBE/SDP response, `a=rtpmap:110 opus/48000/2`) — a codec mismatch the browser's MSE parser rejects. Fixed by removing `dummyAudio = true` from `ControlVolume()`'s mute branch entirely; `videoElement.muted` alone is sufficient for the user-facing mute requirement. **Not yet fixed, same latent risk**: `makeDummyAudio()`'s hardcoded `'AAC'` codec is still reachable via its other two legitimate triggers (initial default, real packet loss) and would hit the identical codec-mismatch crash on any non-AAC-audio camera (Opus, G.711, G.726, ...) if a segment happens to build during one of those windows too — worth a follow-up fix (have `makeDummyAudio()` synthesize silence in whatever codec `this.audioCodecInfo`/`setAudioInfo()` actually established, not a fixed AAC frame). See `MEMORY.md` for the full live-debugging narrative (real device RTSP log first, then the `console.trace()` diagnostics that pinned it down). |
 | 2026-12-28 | REQ-PLY-151: `initBaseAudioTime()` starts Live audio at the video position when the camera's audio clock is more than 2 s from its video clock (video froze before). |
 | 2026-12-30 | REQ-PLY-152: the H.264 SPS given to the browser says that no frame is reordered, when it left that open and allows one reference frame (`util/h264NoReorder.ts`). The decoder held up to 0.6 s of frames back before. |
+| 2026-12-31 | REQ-PLY-153: `setMediaCallback()` gives a host the samples that go into the `SourceBuffer`. |
 
 ---
 
@@ -1250,6 +1251,17 @@ flowchart LR
 ```
 
 ---
+
+#### Media callback (REQ-PLY-153, 2026-12-31)
+
+`RTSPOverWebSocket.mediaCallback` → `StreamPlayer` (`info.mediaCallback`, or its setter while a session runs) → `MediaRouter.mediaCallback` →
+`VideoTagPlayer.setMediaCallback()`. `selectVideoPlayer()` hands it to each new player, so it stays over `stop()`/`play()`.
+
+- `createInitSegment()` tells the init segment; `createVideoSegment()`, `createAudioSegment()` and `createSegment()` tell their samples **after** the
+  durations are final and **before** `pushSegment()`, which may drop the segment.
+- Samples and not segments, because the `trun` boxes here do not say which sample is a key frame, and a recording can only be cut at one.
+- The bytes are the player's own, not copies.
+- Types: `mediaSession/mediaData.ts`. `CanvasTagPlayer` has no counterpart; the backup player gets `null`.
 
 ### `vendor/mp4Generator.d.ts` (type-only reference)
 

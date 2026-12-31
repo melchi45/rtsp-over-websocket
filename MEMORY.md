@@ -7987,3 +7987,10 @@ The Dewarp menu is `FisheyeDewarpView`, which never used `three`.
   `FisheyeTextureSource` and `FisheyeMultiTextureSource`. `wisenet-camera-discovery` does not.
 - `fishEyeMesh.ts` stays: the Dewarp math takes its lens projections from there. Its mesh classes have no caller here any more, but they are
   exported, tested and free of dependencies.
+
+## `mediaCallback`: samples instead of segments (2026-12-31)
+
+REQ-PLY-153, for recording in wisenet-camera-discovery (its ROADMAP F41). The first idea was to hand out the finished fMP4 segments.
+Their `trun` boxes have `first-sample-flags = 0` for every segment and no flags per sample, so a consumer could not tell where a key
+frame is, and Live segments start anywhere (they are cut every `boxsize` frames). So the callback gets the samples with `isKeyFrame`.
+Changing the flags in `mp4Generator.js` would have changed what every browser gets, for no gain in playing.
