@@ -9,6 +9,7 @@ test cases.*
 
 | Date | Change |
 | --- | --- |
+| 2026-12-31 | Added REQ-PLY-154: an MJPEG stream gives a key frame when `mediaCallback` is set. |
 | 2026-12-31 | Added REQ-PLY-153: `mediaCallback`, the shown video and audio as MP4 samples. |
 | 2026-12-30 | Added REQ-PLY-152: Live frames dropped because the H.264 header says nothing about reordering. |
 | 2026-12-28 | Added REQ-PLY-151: Live video froze when the camera's audio clock is far from its video clock. |
@@ -683,6 +684,9 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `util/fullscreen.ts`. **Behavior change for hosts:** a host that answers `changefullscreen` by writing
   `fullscreen = !fullscreen` (wisenet-camera-discovery's FR-11.1, kept from its legacy page) now exits
   fullscreen right after entering it, because the setter acts; such a host must drop that echo.
+- **REQ-PLY-154** *(added 2026-12-31)*: While an MJPEG stream plays as H.264 that the player encodes itself, setting `mediaCallback` MUST
+  make the next picture a key frame. Otherwise a host that records waits for the next regular one, every 60 pictures: up to a minute at 1 fps
+  (wisenet-camera-discovery issue #169). Setting it to `null` changes nothing.
 - **REQ-PLY-153** *(added 2026-12-31)*: The element MUST have a property `mediaCallback`. While it is set, it is called with what a
   `<video>` tag player gives to its `SourceBuffer`: the init segment (`{ type: 'init', data }`), and every video and audio sample
   with its decode time, duration, composition offset and whether it is a key frame. A host can so record the stream without encoding it again.

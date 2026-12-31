@@ -64,6 +64,7 @@ that file's Context note for why.*
 | 2026-12-28 | REQ-PLY-151: `initBaseAudioTime()` starts Live audio at the video position when the camera's audio clock is more than 2 s from its video clock (video froze before). |
 | 2026-12-30 | REQ-PLY-152: the H.264 SPS given to the browser says that no frame is reordered, when it left that open and allows one reference frame (`util/h264NoReorder.ts`). The decoder held up to 0.6 s of frames back before. |
 | 2026-12-31 | REQ-PLY-153: `setMediaCallback()` gives a host the samples that go into the `SourceBuffer`. |
+| 2026-12-31 | REQ-PLY-154: `setMediaCallback()` asks the MJPEG encoder for a key frame. |
 
 ---
 
@@ -1261,6 +1262,7 @@ flowchart LR
   durations are final and **before** `pushSegment()`, which may drop the segment.
 - Samples and not segments, because the `trun` boxes here do not say which sample is a key frame, and a recording can only be cut at one.
 - The bytes are the player's own, not copies.
+- With the MJPEG encoder tier, a new callback sets `mjpegFramesSinceKeyFrame` to its limit, so the next picture is a key frame (REQ-PLY-154).
 - Types: `mediaSession/mediaData.ts`. `CanvasTagPlayer` has no counterpart; the backup player gets `null`.
 
 ### `vendor/mp4Generator.d.ts` (type-only reference)

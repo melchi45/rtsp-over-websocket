@@ -80,6 +80,22 @@ describe('VideoTagPlayer media callback', () => {
     logged.mockRestore();
   });
 
+  it('REQ-PLY-154: asks the MJPEG encoder for a key frame', () => {
+    const encode = vi.fn();
+    const player = Object.assign(newPlayer(), {
+      mjpegEncoder: { isConfigured: true, encodeQueueSize: 0, encode }, mjpegAvcConfig: {}, mjpegFramesSinceKeyFrame: 3, mjpegNextTimestampUs: 0, mjpegPendingFrames: []
+    }) as Internals & { submitMjpegFrame(streamData: object, videoInfo: object): void };
+    const picture = (): unknown => {
+      player.submitMjpegFrame({ frameData: Uint8Array.of(1) }, { width: 64, height: 48 });
+      return encode.mock.lastCall?.[0].forceKeyFrame;
+    };
+    expect(picture()).toBe(false);
+    player.setMediaCallback(() => {});
+    expect([picture(), picture()]).toEqual([true, false]);
+    player.setMediaCallback(null);
+    expect(picture()).toBe(false);
+  });
+
   it('reaches the running player and the next one', () => {
     const callback = vi.fn();
     const running = { setMediaCallback: vi.fn() };
