@@ -1074,8 +1074,6 @@ sequenceDiagram
   encoders don't use B-frames for low-latency streaming, so `video`-tag mode against a real camera
   was never affected.
 
-- `correctDecodeClock(compositionTimeOffset, frameDuration)` (private, live-mode only, REQ-PLY-155) returns what `createVideoSample()` adds to the
-  duration, so that `baseVideoTime` follows the RTP time. Only what all of the last 16 offsets have in common counts, so B-frame offsets stay.
   Fixed with real ISOBMFF composition-time-offsets rather than a source-side workaround:
   `getVideoCompositionTimeOffset(streamData)` (private, live-mode only) computes, per sample,
   `presentationTime - decodeTime` where `presentationTime` is this sample's own `rtpTimestamp`
@@ -1093,6 +1091,8 @@ sequenceDiagram
   byte-level coverage of both the new path and the unchanged fallback), not a JS-side reordering
   buffer, since B-frame *decode* dependencies mean the samples still have to reach the browser's
   decoder in decode order regardless.
+- `correctDecodeClock(compositionTimeOffset, frameDuration)` (private, live-mode only, REQ-PLY-155) returns what `createVideoSample()` adds to the
+  duration, so that `baseVideoTime` keeps within 100 ms of the latest presentation time. B-frames keep their offsets.
 
   The demo transcoding server (`src/server/services/transcodeSession.ts`) no longer forces
   `bframes=0` unconditionally — `CreateSessionRequest.bFrames` (default `true`, ffmpeg's own

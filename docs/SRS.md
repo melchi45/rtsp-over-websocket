@@ -688,7 +688,7 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
 - **REQ-PLY-155** *(added 2026-12-31)*: In Live at normal speed, the decode clock MUST NOT drift away from the presentation clock (the RTP
   time) without limit. The durations are not always the real intervals: a mean cut to whole milliseconds for uneven pictures, 1 s at most for a
   gap. The difference reached 36 s in a session of about 50 minutes (wisenet-camera-discovery issue #183): audio is placed by the decode clock,
-  and recordings made from `mediaCallback` did not play. What the offsets of the last 16 pictures have in common beyond 100 ms is taken back in
+  and recordings made from `mediaCallback` did not play. A difference of more than 100 ms to the latest picture so far is taken back in
   small steps. The presentation times MUST stay as they are, even pictures keep their durations, reordered ones their offsets, and a
   difference over 60 s is a jump of the camera's clock and is left alone.
 - **REQ-PLY-154** *(added 2026-12-31)*: While an MJPEG stream plays as H.264 that the player encodes itself, setting `mediaCallback` MUST

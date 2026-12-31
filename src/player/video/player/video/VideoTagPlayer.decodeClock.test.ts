@@ -15,7 +15,7 @@ interface Internals {
 /** Gives pictures at `times` (ms, in the order they arrive); returns decode time and offset of each, in ms. */
 function play(times: number[]): { decode: number; offset: number; duration: number }[] {
   const player = Object.assign(Object.create(VideoTagPlayer.prototype) as Internals, {
-    playbackFlag: false, videoSamples: [], baseVideoTime: 0, presentationBaseRtpTimestamp: null, recentCompositionOffsets: [], preVideoFrameData: null, rfpsValue: 20,
+    playbackFlag: false, videoSamples: [], baseVideoTime: 0, presentationBaseRtpTimestamp: null, latestPresentationTime: 0, preVideoFrameData: null, rfpsValue: 20,
     localSpeedValue: 1, bVideoUnstableTimestamp: false, defaultDelay: 0, bufferedFrameCount: 1, networkWeight: 1, dummyAudio: false, boxsize: 1e9,
     videoTimestampIntervalQueue: new CircularTypedArrayQueue<number>(10, true), errorCallback: () => {}, createSampleFrameData: () => new Uint8Array(1)
   });
