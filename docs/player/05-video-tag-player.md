@@ -64,6 +64,7 @@ that file's Context note for why.*
 | 2026-12-28 | REQ-PLY-151: `initBaseAudioTime()` starts Live audio at the video position when the camera's audio clock is more than 2 s from its video clock (video froze before). |
 | 2026-12-30 | REQ-PLY-152: the H.264 SPS given to the browser says that no frame is reordered, when it left that open and allows one reference frame (`util/h264NoReorder.ts`). The decoder held up to 0.6 s of frames back before. |
 | 2026-12-31 | REQ-PLY-153: `setMediaCallback()` gives a host the samples that go into the `SourceBuffer`. |
+| 2026-12-31 | REQ-PLY-155: `correctDecodeClock()`. |
 | 2026-12-31 | REQ-PLY-154: `setMediaCallback()` asks the MJPEG encoder for a key frame. |
 
 ---
@@ -1090,6 +1091,8 @@ sequenceDiagram
   byte-level coverage of both the new path and the unchanged fallback), not a JS-side reordering
   buffer, since B-frame *decode* dependencies mean the samples still have to reach the browser's
   decoder in decode order regardless.
+- `correctDecodeClock(compositionTimeOffset, frameDuration)` (private, live-mode only, REQ-PLY-155) returns what `createVideoSample()` adds to the
+  duration, so that `baseVideoTime` keeps within 100 ms of the latest presentation time. B-frames keep their offsets.
 
   The demo transcoding server (`src/server/services/transcodeSession.ts`) no longer forces
   `bframes=0` unconditionally — `CreateSessionRequest.bFrames` (default `true`, ffmpeg's own

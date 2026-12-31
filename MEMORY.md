@@ -7997,3 +7997,13 @@ Changing the flags in `mp4Generator.js` would have changed what every browser ge
 
 **Follow-up, REQ-PLY-154:** with MJPEG the key frames are the player's own, every 60 pictures. Measured with a TID-A801 at 1 fps: Record pressed while it
 played saved nothing in 14 s (wisenet-camera-discovery issue #169). A new callback therefore asks for one. H.264 and H.265 key frames come from the camera.
+
+## Live decode clock drifted away from the presentation clock (REQ-PLY-155, 2026-12-31)
+
+Found through a recording of wisenet-camera-discovery that did not play (its issue #183): the first picture had an offset of 36 s.
+`baseVideoTime` is a sum of `frameDuration`s. For uneven pictures (33/67 ms) each is the mean of the last ten intervals cut to whole milliseconds,
+so the sum runs about 1 % slow; `getVideoCompositionTimeOffset()` made up for it in the picture's time, so the video looked right. Audio did not:
+it is placed again at the decode clock each time the two are 2 s apart (REQ-PLY-151), away from the picture.
+
+The durations are corrected, not the way they are measured: that also feeds `delay` and the statistics. Subtracting the first offset in the recorder would
+have hidden it at the start of a file only. **Not checked with a real camera yet.**

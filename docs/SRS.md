@@ -9,6 +9,7 @@ test cases.*
 
 | Date | Change |
 | --- | --- |
+| 2026-12-31 | Added REQ-PLY-155: the decode clock of Live video keeps to its presentation clock. |
 | 2026-12-31 | Added REQ-PLY-154: an MJPEG stream gives a key frame when `mediaCallback` is set. |
 | 2026-12-31 | Added REQ-PLY-153: `mediaCallback`, the shown video and audio as MP4 samples. |
 | 2026-12-30 | Added REQ-PLY-152: Live frames dropped because the H.264 header says nothing about reordering. |
@@ -684,6 +685,12 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `util/fullscreen.ts`. **Behavior change for hosts:** a host that answers `changefullscreen` by writing
   `fullscreen = !fullscreen` (wisenet-camera-discovery's FR-11.1, kept from its legacy page) now exits
   fullscreen right after entering it, because the setter acts; such a host must drop that echo.
+- **REQ-PLY-155** *(added 2026-12-31)*: In Live at normal speed, the decode clock MUST NOT drift away from the presentation clock (the RTP
+  time) without limit. The durations are not always the real intervals: a mean cut to whole milliseconds for uneven pictures, 1 s at most for a
+  gap. The difference reached 36 s in a session of about 50 minutes (wisenet-camera-discovery issue #183): audio is placed by the decode clock,
+  and recordings made from `mediaCallback` did not play. A difference of more than 100 ms to the latest picture so far is taken back in
+  small steps. The presentation times MUST stay as they are, even pictures keep their durations, reordered ones their offsets, and a
+  difference over 60 s is a jump of the camera's clock and is left alone.
 - **REQ-PLY-154** *(added 2026-12-31)*: While an MJPEG stream plays as H.264 that the player encodes itself, setting `mediaCallback` MUST
   make the next picture a key frame. Otherwise a host that records waits for the next regular one, every 60 pictures: up to a minute at 1 fps
   (wisenet-camera-discovery issue #169). Setting it to `null` changes nothing.
