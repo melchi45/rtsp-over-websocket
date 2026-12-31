@@ -1,3 +1,4 @@
+import type { MediaCallback } from '../mediaSession/mediaData';
 import { RTSPOverWebSocketError } from '../exceptions/RTSPOverWebSocketError';
 import { AuthError } from '../exceptions/AuthError';
 import { SunapiError } from '../exceptions/SunapiError';
@@ -263,6 +264,7 @@ export class RTSPOverWebSocket extends HTMLElement {
   // `_debug` above, this DOES support live mid-stream toggling (see
   // `pushAudioEncoderModeToRunningPlayers()`).
   private _audioEncoderMode = 'auto';
+  private _mediaCallback: MediaCallback | null = null;
 
   // `_useGrunt` is a confirmed real bug: the `grunt` getter below reads it,
   // but no constructor (or anywhere else in the legacy file) ever assigns it
@@ -3163,6 +3165,19 @@ export class RTSPOverWebSocket extends HTMLElement {
     this._audioEncoderMode = mode;
     this.info.audioEncoderMode = this._audioEncoderMode;
     this.pushAudioEncoderModeToRunningPlayers();
+  }
+
+  /** REQ-PLY-153: called with everything that a `<video>` player shows, as MP4 samples, so that the host can record it without
+   *  encoding again. Stays set over `stop()` and `play()`; `null` ends it. Never called for a player that draws on a `<canvas>`. */
+  get mediaCallback(): MediaCallback | null {
+    return this._mediaCallback;
+  }
+  set mediaCallback(callback: MediaCallback | null) {
+    this._mediaCallback = callback;
+    this.info.mediaCallback = callback;
+    if (this.player !== null) {
+      this.player.mediaCallback = callback;
+    }
   }
 
   /** Live-refresh, same shape as `pushDebugConfigToRunningPlayers()` above --
@@ -8477,6 +8492,7 @@ export class RTSPOverWebSocket extends HTMLElement {
 
     if (this.backupplayer === undefined || this.backupplayer === null) {
       this.backupplayer = new StreamPlayer(this.info, this._sunapiMng.getSunapiClient() as unknown as SunapiClientLike | null);
+      this.backupplayer.mediaCallback = null; // only what is shown
     }
 
     this.backupplayer.control(this.info);

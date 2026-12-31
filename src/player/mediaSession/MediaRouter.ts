@@ -1,3 +1,4 @@
+import type { MediaCallback } from './mediaData';
 import { H264SPSParser } from '../util/H264SPSParser';
 import { H265SPSParser } from '../util/H265SPSParser';
 import { parseVP8FrameHeader } from '../util/VP8HeaderParser';
@@ -228,6 +229,8 @@ export interface VideoPlayerLike {
    *  `VideoTagPlayer`-only, MSE-`SourceBuffer`-shaped concern; `CanvasTagPlayer`
    *  decodes audio for playback via the unrelated `listen/` Web Audio path). */
   setAudioEncoderMode?(mode: string): void;
+  /** REQ-PLY-153. Only `VideoTagPlayer` makes MP4 samples. */
+  setMediaCallback?(callback: MediaCallback | null): void;
 }
 
 export interface AudioPlayerLike {
@@ -426,6 +429,7 @@ export class MediaRouter {
   // StreamPlayer/MediaRouter that never touches this at all still behaves
   // exactly as before this feature existed.
   private _audioEncoderMode = 'auto';
+  private _mediaCallback: MediaCallback | null = null;
   private audioTalker: TalkLike | null = null;
 
   private metaDataParser: MetaDataParserLike | null = null;
@@ -586,6 +590,12 @@ export class MediaRouter {
     if (this.audioPlayer !== null) {
       this.audioPlayer.audioEncoderMode = mode;
     }
+  }
+
+  /** REQ-PLY-153. */
+  set mediaCallback(callback: MediaCallback | null) {
+    this._mediaCallback = callback;
+    this._videoPlayer?.setMediaCallback?.(callback);
   }
 
   get supportCovertAndOff(): boolean {
@@ -1745,6 +1755,7 @@ export class MediaRouter {
     }
     player.setDebugConfig?.(this._debugConfig, this.tagMode === 'video' ? 'VideoTagPlayer' : 'CanvasTagPlayer');
     player.setAudioEncoderMode?.(this._audioEncoderMode);
+    player.setMediaCallback?.(this._mediaCallback);
 
     if (this.deviceType === 'nvr') {
       player.setDefaultDelay(1.0);

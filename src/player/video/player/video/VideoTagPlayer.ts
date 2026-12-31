@@ -8,6 +8,7 @@ import { fromHex } from '../../../util/hex';
 import { fastJsonStringfy } from '../../../util/fastJsonStringfy';
 import { RTSPOverWebSocketError } from '../../../exceptions/RTSPOverWebSocketError';
 import type { VideoStreamData, VideoInfo, AudioStreamData, AudioInfo, WaitingEvent } from '../../../mediaSession';
+import type { MediaCallback, MediaData } from '../../../mediaSession/mediaData';
 import { saveAs } from 'file-saver';
 import { initSegment, mediaSegment, dualTrackMediaSegment, type Mp4VideoTrackInfo, type Mp4AudioTrackInfo, type Mp4BoxInfo, type Mp4Sample, type Mp4TimeStamp } from '../../../vendor/mp4Generator';
 import { WebCodecsVideoDecoder } from '../../../worker/videoDecoder/WebCodecsVideoDecoder';
@@ -33,6 +34,9 @@ interface WebCodecsAudioPendingFrame {
 }
 
 export type AudiotranscoderWorkerFactory = () => Worker;
+
+export type { MediaCallback, MediaData, MediaSample } from '../../../mediaSession/mediaData';
+
 
 export interface BrowserInfo {
   os: string;
@@ -381,6 +385,9 @@ export class VideoTagPlayer extends VideoPlayer {
   // See `pushSegment()`'s own comment -- regular (non-init) segments go
   // through it instead of `.push()` directly, capping this array's growth.
   private segmentArray: Uint8Array[] = [];
+  // REQ-PLY-153: what is given to the <video>, for a host that records it.
+  private mediaCallback: MediaCallback | null = null;
+  private lastInitSegment: Uint8Array | null = null;
   private sequenseNum = 1;
   private videoSamples: VideoSample[] = [];
   private audioSamples: AudioSample[] = [];
@@ -2183,8 +2190,45 @@ export class VideoTagPlayer extends VideoPlayer {
     if (this.videoInfoBox === null) {
       return;
     }
-    this.segmentArray.unshift(initSegment([this.videoInfoBox, this.audioInfo]));
+    this.lastInitSegment = initSegment([this.videoInfoBox, this.audioInfo]);
+    this.segmentArray.unshift(this.lastInitSegment);
+    this.tellMedia({ type: 'init', data: this.lastInitSegment });
     this.appendSegmentToSourceBuffer();
+  }
+
+  /** REQ-PLY-153. `null` ends it. The init segment comes at once when there is one already. */
+  setMediaCallback(callback: MediaCallback | null): void {
+    this.mediaCallback = callback;
+    if (this.lastInitSegment !== null) {
+      this.tellMedia({ type: 'init', data: this.lastInitSegment });
+    }
+  }
+
+  private tellMedia(media: MediaData): void {
+    try {
+      this.mediaCallback?.(media);
+    } catch (error) {
+      // The host's mistake must not stop the video.
+      console.error('mediaCallback failed:', error);
+    }
+  }
+
+  /** After the durations of the samples are known, and before a full queue may drop their segment. */
+  private tellSamples({ type, baseMediaDecodeTime }: Mp4BoxInfo, samples: (VideoSample | AudioSample)[]): void {
+    if (this.mediaCallback === null) {
+      return;
+    }
+    this.tellMedia({
+      type,
+      timescale: TIME_SCALE,
+      decodeTime: baseMediaDecodeTime,
+      samples: samples.map((sample) => ({
+        data: sample.frameData,
+        duration: ('frameDuration' in sample ? sample.frameDuration : sample.duration) ?? 0,
+        compositionTimeOffset: ('compositionTimeOffset' in sample ? sample.compositionTimeOffset : 0) ?? 0,
+        isKeyFrame: type === 'audio' || (sample.frameInfo as VideoInfo).frameType === 'I'
+      }))
+    });
   }
 
   private createFrameDataBuffer(samples: (VideoSample | AudioSample)[]): Uint8Array {
@@ -2236,6 +2280,7 @@ export class VideoTagPlayer extends VideoPlayer {
       });
     }
 
+    this.tellSamples(boxInfo, samples);
     this.pushSegment(mediaSegment(this.sequenseNum, [boxInfo], frameDataBuffer));
     this.sequenseNum++;
 
@@ -2261,6 +2306,7 @@ export class VideoTagPlayer extends VideoPlayer {
       });
     }
 
+    this.tellSamples(boxInfo, samples);
     this.pushSegment(mediaSegment(this.sequenseNum, [boxInfo], frameDataBuffer));
     this.sequenseNum++;
 
@@ -2379,6 +2425,8 @@ export class VideoTagPlayer extends VideoPlayer {
       });
     }
 
+    this.tellSamples(videoBoxInfo, videoSamples);
+    this.tellSamples(audioBoxInfo, audioSamples);
     this.pushSegment(dualTrackMediaSegment(this.sequenseNum, [videoBoxInfo, audioBoxInfo], [videoFrameDataBuffer, audioFrameDataBuffer]));
     this.sequenseNum++;
 

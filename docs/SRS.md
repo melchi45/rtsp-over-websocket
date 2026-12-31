@@ -9,6 +9,7 @@ test cases.*
 
 | Date | Change |
 | --- | --- |
+| 2026-12-31 | Added REQ-PLY-153: `mediaCallback`, the shown video and audio as MP4 samples. |
 | 2026-12-30 | Added REQ-PLY-152: Live frames dropped because the H.264 header says nothing about reordering. |
 | 2026-12-28 | Added REQ-PLY-151: Live video froze when the camera's audio clock is far from its video clock. |
 | 2026-12-22 | Added REQ-PLY-149 (issue #6: fullscreen keyboard shortcut and state) and REQ-PLY-150 (issue #7: `play()` after `stop()` resumed the stopped session) — both real bugs, filed from the wisenet-camera-discovery side and the second reproduced on a real camera. |
@@ -682,6 +683,12 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `util/fullscreen.ts`. **Behavior change for hosts:** a host that answers `changefullscreen` by writing
   `fullscreen = !fullscreen` (wisenet-camera-discovery's FR-11.1, kept from its legacy page) now exits
   fullscreen right after entering it, because the setter acts; such a host must drop that echo.
+- **REQ-PLY-153** *(added 2026-12-31)*: The element MUST have a property `mediaCallback`. While it is set, it is called with what a
+  `<video>` tag player gives to its `SourceBuffer`: the init segment (`{ type: 'init', data }`), and every video and audio sample
+  with its decode time, duration, composition offset and whether it is a key frame. A host can so record the stream without encoding it again.
+  It MUST stay set over `stop()`/`play()`, get the init segment at once when there is one already, get samples whose segment the
+  player drops because its queue is full, and MUST NOT disturb the video when it throws. It is never called for a `<canvas>`
+  player or for backup. Without it nothing changes.
 - **REQ-PLY-152** *(added 2026-12-30)*: Real bug fix: in `<video>` tag mode, an H.264 SPS that has no
   `bitstream_restriction` and allows at most one reference frame MUST be given to the browser with
   `max_num_reorder_frames = 0`, in the init segment and inside the frames. Without it the decoder holds back as many

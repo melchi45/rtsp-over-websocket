@@ -1,3 +1,4 @@
+import type { MediaCallback } from '../mediaSession/mediaData';
 import { MediaRouter, type MediaRouterFactories } from '../mediaSession/MediaRouter';
 import type { DebugConfig } from '../util/debugLog';
 import { MetaDataParser, type ParsedMetaData } from '../mediaSession/MetaDataParser';
@@ -108,6 +109,8 @@ export interface StreamPlayerInfo {
    *  `debug` -- re-appliable afterward via `StreamPlayer`'s own `set audioEncoderMode()`
    *  for a live mid-session change. */
   audioEncoderMode?: string;
+  /** REQ-PLY-153. Also settable while the session runs. */
+  mediaCallback?: MediaCallback | null;
 }
 
 export interface StreamPlayerControlData {
@@ -181,6 +184,10 @@ export class StreamPlayer {
   }
   get audioEncoderMode(): string {
     return this.mediaRouter.getAudioEncoderMode();
+  }
+  /** REQ-PLY-153. */
+  set mediaCallback(callback: MediaCallback | null) {
+    this.mediaRouter.mediaCallback = callback;
   }
   private isValidBackupCheck: boolean | null = null;
 
@@ -273,6 +280,7 @@ export class StreamPlayer {
     this.mediaRouter = new MediaRouter(mediaRouterFactories);
     this.mediaRouter.channelId = this.channelId;
     this.mediaRouter.debug = this._debugConfig;
+    this.mediaRouter.mediaCallback = configInfo.mediaCallback ?? null;
     if (typeof configInfo.audioEncoderMode !== 'undefined') {
       this.mediaRouter.setAudioEncoderMode(configInfo.audioEncoderMode);
     }
