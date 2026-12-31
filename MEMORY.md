@@ -7994,3 +7994,6 @@ REQ-PLY-153, for recording in wisenet-camera-discovery (its ROADMAP F41). The fi
 Their `trun` boxes have `first-sample-flags = 0` for every segment and no flags per sample, so a consumer could not tell where a key
 frame is, and Live segments start anywhere (they are cut every `boxsize` frames). So the callback gets the samples with `isKeyFrame`.
 Changing the flags in `mp4Generator.js` would have changed what every browser gets, for no gain in playing.
+
+**Follow-up, REQ-PLY-154:** with MJPEG the key frames are the player's own, every 60 pictures. Measured with a TID-A801 at 1 fps: Record pressed while it
+played saved nothing in 14 s (wisenet-camera-discovery issue #169). A new callback therefore asks for one. H.264 and H.265 key frames come from the camera.

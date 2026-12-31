@@ -2199,6 +2199,10 @@ export class VideoTagPlayer extends VideoPlayer {
   /** REQ-PLY-153. `null` ends it. The init segment comes at once when there is one already. */
   setMediaCallback(callback: MediaCallback | null): void {
     this.mediaCallback = callback;
+    if (callback !== null) {
+      // REQ-PLY-154: a recording begins at a key frame, and at 1 fps the next one can be a minute away.
+      this.mjpegFramesSinceKeyFrame = MJPEG_ENCODER_KEYFRAME_INTERVAL;
+    }
     if (this.lastInitSegment !== null) {
       this.tellMedia({ type: 'init', data: this.lastInitSegment });
     }
