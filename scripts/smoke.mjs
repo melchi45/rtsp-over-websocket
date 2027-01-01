@@ -24,7 +24,13 @@ const api = async (route, options = {}) => {
   return text && JSON.parse(text);
 };
 
-await until('the server answers', () => fetch(`${base}/health`).then((r) => r.ok, () => false), 60000);
+// With a time limit: a connection that is closed at once (a container that is just starting) leaves fetch() of
+// Node.js 20 without an answer for ever, and the program would end without a word.
+const isUp = () => Promise.race([
+  fetch(`${base}/health`).then((r) => r.ok, () => false),
+  new Promise((resolve) => setTimeout(() => resolve(false), 2000))
+]);
+await until('the server answers', isUp, 60000);
 assert.match(await (await fetch(base)).text(), /<html/i);
 const { id, channel } = await api('/api/sessions', {
   method: 'POST',
