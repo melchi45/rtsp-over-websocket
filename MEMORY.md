@@ -8028,3 +8028,9 @@ Corrects "`mediaCallback`: samples instead of segments" above, which says that t
 H.265: Chrome looks into the picture. For VP9 and AV1 it believes the container. A second init segment (the audio format becomes known) makes it
 wait for a key frame, and it took the first sample of the next segment for one: `PIPELINE_ERROR_DECODE`, and again after each reconnect. VP9 was
 reproduced and fixed with the test pattern. AV1 takes the same way but was not played: ffmpeg 6.1 cannot send it.
+
+## Capture with the overlay goes through the element (REQ-PLY-164, 2027-01-01)
+
+Both renderers still make the plain picture. The element asks for it without a file name, so that it comes back as a blob, and draws the overlay's
+HTML over it. The SVG with the HTML must be a `data:` address: with a `blob:` one Chrome makes the canvas unreadable. Safari may refuse both; the
+plain picture is given then.

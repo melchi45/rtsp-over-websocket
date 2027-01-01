@@ -185,6 +185,10 @@ export class StreamPlayer {
   get audioEncoderMode(): string {
     return this.mediaRouter.getAudioEncoderMode();
   }
+  /** REQ-PLY-161. */
+  setSinkId(sinkId: string): Promise<void> {
+    return this.mediaRouter.setSinkId(sinkId);
+  }
   /** REQ-PLY-153. */
   set mediaCallback(callback: MediaCallback | null) {
     this.mediaRouter.mediaCallback = callback;

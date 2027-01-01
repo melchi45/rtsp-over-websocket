@@ -3,6 +3,9 @@ import { RTSPOverWebSocketError } from '../exceptions/RTSPOverWebSocketError';
 import { AuthError } from '../exceptions/AuthError';
 import { SunapiError } from '../exceptions/SunapiError';
 import { fromHex, toHex } from '../util/hex';
+import { drawOverPicture } from '../util/captureOverlay';
+import { shortcutFor, type ShortcutAction } from '../util/shortcuts';
+import { saveAs } from 'file-saver';
 import { DEFAULT_RECONNECT_MAX_DELAY_MS, ReconnectPolicy } from './ReconnectPolicy';
 import { formatBytes, formatBps } from '../util/formatBytes';
 import { getElementByAttributeValue } from '../util/getElementByAttributeValue';
@@ -732,6 +735,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       'android',
       'debug',
       'audioencodermode',
+      'shortcuts',
       'reconnectmaxattempts',
       'reconnectmaxdelay'
     ];
@@ -911,6 +915,10 @@ export class RTSPOverWebSocket extends HTMLElement {
       }
       case 'network': {
         this._network = newValue === 'true' || newValue === '';
+        break;
+      }
+      case 'shortcuts': {
+        this.applyShortcuts(newValue === 'true' || newValue === '');
         break;
       }
       case 'reconnectmaxattempts': {
@@ -2467,6 +2475,105 @@ export class RTSPOverWebSocket extends HTMLElement {
   }
   set volume(v: number) {
     this.setAudioVolume(v);
+  }
+
+  /** REQ-PLY-160: how long event boxes stay without new metadata, in milliseconds. 0: until the next ones. */
+  onvifFrameTimeout = 5000;
+  private onvifFrameTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** REQ-PLY-160: a camera that says nothing more must not leave its last boxes on the picture. */
+  private watchOnvifFrames(): void {
+    if (this.onvifFrameTimer !== null) clearTimeout(this.onvifFrameTimer);
+    this.onvifFrameTimer = null;
+    if (this.onvifFrameTimeout <= 0) return;
+    this.onvifFrameTimer = setTimeout(() => {
+      this.onvifFrameTimer = null;
+      // In a pause the boxes belong to the picture that stands still.
+      if (this._readyState !== RTSPOverWebSocketPlayState.PLAYING || !this.onvifLastFrame) return;
+      this.onvifLastFrame = { ...this.onvifLastFrame, objects: [] };
+      this.renderOnvifOverlay();
+    }, this.onvifFrameTimeout);
+  }
+
+  private _audioOutput = '';
+  /** REQ-PLY-161: the speaker, as set with `setAudioOutput()`; '' is the default one. */
+  get audioOutput(): string {
+    return this._audioOutput;
+  }
+  /** REQ-PLY-161: `deviceId` from `navigator.mediaDevices.enumerateDevices()`. Also for the next streams. Rejects when it cannot be used. */
+  async setAudioOutput(deviceId: string): Promise<void> {
+    if (!('setSinkId' in HTMLMediaElement.prototype)) throw new DOMException('this browser cannot choose the speaker', 'NotSupportedError');
+    await this.player?.setSinkId(deviceId);
+    this._audioOutput = deviceId;
+  }
+
+  /** REQ-PLY-162: whether the video is in a window of its own. */
+  get pictureInPicture(): boolean {
+    const shown = document.pictureInPictureElement ?? null;
+    return shown !== null && this.contains(shown);
+  }
+  /** REQ-PLY-162: needs a click or key press of the user, and the `<video>` renderer (`type = 'video'`). Without the event boxes. */
+  async requestPictureInPicture(): Promise<void> {
+    const video = this.querySelector('video');
+    if (video === null || video.readyState === 0 || typeof video.requestPictureInPicture !== 'function') {
+      throw new DOMException('Picture-in-Picture needs a playing <video>', 'NotSupportedError');
+    }
+    await video.requestPictureInPicture();
+  }
+  async exitPictureInPicture(): Promise<void> {
+    if (this.pictureInPicture) await document.exitPictureInPicture();
+  }
+
+  private shortcutListener: ((event: KeyboardEvent) => void) | null = null;
+  /** REQ-PLY-163: keys for a player that has the focus; off by default. */
+  get shortcuts(): boolean {
+    return this.shortcutListener !== null;
+  }
+  set shortcuts(v: boolean) {
+    this.toggleAttribute('shortcuts', v);
+  }
+  private applyShortcuts(isOn: boolean): void {
+    if (isOn === this.shortcuts) return;
+    if (this.shortcutListener !== null) {
+      super.removeEventListener('keydown', this.shortcutListener);
+      this.shortcutListener = null;
+      return;
+    }
+    this.shortcutListener = (event) => {
+      const action = shortcutFor(event);
+      if (action === null || !this.player) return;
+      event.preventDefault();
+      try {
+        this.runShortcut(action);
+      } catch (error) {
+        console.warn(`RTSPOverWebSocket: shortcut ${action}`, error); // e.g. a stream without sound
+      }
+    };
+    super.addEventListener('keydown', this.shortcutListener);
+    if (!this.hasAttribute('tabindex')) this.tabIndex = 0;
+  }
+  private runShortcut(action: ShortcutAction): void {
+    switch (action) {
+      case 'playPause':
+        if (this.readyState === RTSPOverWebSocketPlayState.PLAYING) this.pause();
+        else if (this.readyState === RTSPOverWebSocketPlayState.PAUSED) this.resume();
+        break;
+      case 'mute':
+        if (this.ismute) this.unmute();
+        else this.mute();
+        break;
+      case 'fullscreen':
+        this.toggleFullScreen(this);
+        break;
+      case 'capture':
+        this.capture(`capture_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}`, { overlay: true });
+        break;
+      case 'pip':
+        (this.pictureInPicture ? this.exitPictureInPicture() : this.requestPictureInPicture()).catch((error) => console.warn('RTSPOverWebSocket: shortcut pip', error));
+        break;
+      default:
+        this.volume = Math.min(5, Math.max(0, this.volume + (action === 'volumeUp' ? 1 : -1)));
+    }
   }
 
   /** REQ-PLY-157: how often to connect again after a lost stream; 0 (default): without limit. */
@@ -5688,6 +5795,7 @@ export class RTSPOverWebSocket extends HTMLElement {
         const frame = parseOnvifVideoAnalyticsFrameFromValue(meta.jsonValue);
         if (frame !== null) {
           this.onvifLastFrame = frame;
+          this.watchOnvifFrames();
           if (this.hasReceivedOnvifMetadata !== true) {
             this.hasReceivedOnvifMetadata = true;
             this.applyOnvifOverlayMenuState();
@@ -5707,6 +5815,7 @@ export class RTSPOverWebSocket extends HTMLElement {
         const frame = parseOnvifVideoAnalyticsFrame(meta.json);
         if (frame !== null) {
           this.onvifLastFrame = frame;
+          this.watchOnvifFrames();
           if (this.hasReceivedOnvifMetadata !== true) {
             this.hasReceivedOnvifMetadata = true;
             this.applyOnvifOverlayMenuState();
@@ -6410,6 +6519,12 @@ export class RTSPOverWebSocket extends HTMLElement {
 
   onRTSPOverWebSocketCapture(capture: RTSPOverWebSocketCaptureEvent): void {
     if (capture !== null && capture !== undefined) {
+      const request = this.overlayCapture;
+      this.overlayCapture = null;
+      if (request !== null) {
+        void this.captureWithOverlay(capture.blob as Blob, request.filename);
+        return;
+      }
       this.dispatch('capture', { blob: capture.blob });
     }
   }
@@ -6652,6 +6767,8 @@ export class RTSPOverWebSocket extends HTMLElement {
         this._transportFactory
       );
     }
+
+    if (this._audioOutput !== '') this.player.setSinkId(this._audioOutput).catch((error) => console.error('the chosen speaker cannot be used:', error));
 
     if (this.player !== undefined && this.player !== null) {
       this.player.controlWorker({ cmd: 'changeVideoMode', data: this.info.media.mode });
@@ -7469,6 +7586,8 @@ export class RTSPOverWebSocket extends HTMLElement {
 
   stop(): void {
     this.cancelReconnect();
+    if (this.onvifFrameTimer !== null) clearTimeout(this.onvifFrameTimer);
+    this.onvifFrameTimer = null;
     if (!this._withErrorStop) this.reconnectPolicy.reset();
     if (this.player === undefined || this.player === null) {
       throw new RTSPOverWebSocketError({
@@ -8389,7 +8508,23 @@ export class RTSPOverWebSocket extends HTMLElement {
     }
   }
 
-  capture(filename?: string): void {
+  private overlayCapture: { filename: string | null } | null = null;
+  private async captureWithOverlay(picture: Blob, filename: string | null): Promise<void> {
+    let blob = picture;
+    let overlay = false;
+    try {
+      const wrapper = this.rtspOverWebSocketWrapperElement!;
+      blob = await drawOverPicture(picture, this.onvifOverlay?.visibleLayers ?? [], { width: wrapper.clientWidth, height: wrapper.clientHeight });
+      overlay = true;
+    } catch (error) {
+      console.error('RTSPOverWebSocket: capture without the overlay', error);
+    }
+    if (filename !== null) saveAs(blob, filename + '.png');
+    else this.dispatch('capture', { blob, overlay });
+  }
+
+  /** `overlay` (REQ-PLY-164): with the event boxes and labels that are shown. */
+  capture(filename?: string, options: { overlay?: boolean } = {}): void {
     if (this.player === undefined || this.player === null) {
       throw new RTSPOverWebSocketError({
         channelId: this.channel,
@@ -8410,7 +8545,9 @@ export class RTSPOverWebSocket extends HTMLElement {
     // talk/backup); kept as a harmless dead write for observable-shape
     // fidelity rather than silently dropped.
     (this.info.device as unknown as { channel: number }).channel = this.channel;
-    this.info.device.captureName = this._filename ?? undefined;
+    this.overlayCapture = options.overlay ? { filename: this._filename } : null;
+    // Without a name the picture comes back here instead of being saved.
+    this.info.device.captureName = options.overlay ? undefined : this._filename ?? undefined;
     this.info.media.requestInfo.cmd = 'capture';
 
     this.player.control(this.info);

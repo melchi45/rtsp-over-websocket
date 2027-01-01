@@ -645,6 +645,16 @@ el.addEventListener('reconnectfailed', () => show('The camera does not answer.')
 
 `stop()` ends it. A **first** connection that fails is not repeated; it gives an `error` event.
 
+### Speaker, Picture-in-Picture, shortcuts, capture with event boxes
+
+| What | How |
+| --- | --- |
+| Choose the speaker | `await el.setAudioOutput(deviceId)`, with an id from `navigator.mediaDevices.enumerateDevices()` |
+| Video in a small window of its own | `await el.requestPictureInPicture()` from a click; needs `type = 'video'` |
+| Keys while the player has the focus | `<rtsp-over-websocket shortcuts>`: Space pause, M sound, F fullscreen, C capture, P small window, ↑ ↓ volume |
+| Save the picture with the event boxes | `el.capture('name', { overlay: true })` |
+| How long event boxes stay without news | `el.onvifFrameTimeout = 5000` (milliseconds; `0`: until the next ones) |
+
 ### Choosing how the picture is drawn
 
 Leave this alone unless you have a reason: the player picks by itself. To force it, set `type` to `video` (the

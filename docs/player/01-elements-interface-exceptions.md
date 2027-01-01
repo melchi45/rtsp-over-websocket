@@ -73,6 +73,7 @@
 | 2026-12-31 | REQ-PLY-156: `onRTSPOverWebSocketRecv()` dispatches the received data; the statistics panel's Total is no longer a sum of totals. |
 | 2027-01-01 | Event count corrected: the element dispatches 37 event names, of which the React wrapper covers 34. Fixed diagrams that did not render. |
 | 2027-01-01 | Added `ReconnectPolicy` (REQ-PLY-157); 39 events, 36 of them in the React wrapper |
+| 2027-01-01 | Added `setAudioOutput()`/`audioOutput`, `requestPictureInPicture()`/`exitPictureInPicture()`/`pictureInPicture`, `shortcuts` (`util/shortcuts.ts`), `capture(filename, { overlay })` and `onvifFrameTimeout` (REQ-PLY-160 to 164) |
 
 ---
 
