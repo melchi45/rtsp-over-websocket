@@ -14,6 +14,7 @@ what box tree each exported function actually constructs, byte by byte, for ever
 | 2026-08-26 | Initial version |
 | 2026-08-26 | Fix `dualTrackMediaSegment`'s `var` declaration (`:1344`) — a stray `;` instead of `,` after `mdatlen = 0` left `mdatLens`/`i` as bare assignments to undeclared bindings, throwing `ReferenceError: mdatLens is not defined` in strict-mode (ESM) builds on every dual-track (video+audio, `<video>`-tag mode) segment |
 | 2026-09-03 | Updated the "MJPEG `stsd` entry references an undefined type" known-issue note: `MediaRouter.ts` no longer always forces MJPEG to `tagMode = 'canvas'` (see `03-mediaSession-core-video.md`), but this file's dead `mpv4`/`esds` MJPEG branch is still never reached — the new tier tags its muxed samples `codecType: 'H264'`, reusing the real `avc1`/`avcC` branch instead. No code in this file changed. |
+| 2027-01-01 | `videoTrunWithFlags()` (REQ-PLY-159): with `hasKeyFrameFlags`, set for VP9 and AV1, the `trun` box has the flags of each sample (version 1, `0xF01`) instead of `first-sample-flags = 0`. The other codecs are written as before |
 
 ---
 

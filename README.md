@@ -650,7 +650,8 @@ el.addEventListener('reconnectfailed', () => show('The camera does not answer.')
 Leave this alone unless you have a reason: the player picks by itself. To force it, set `type` to `video` (the
 browser's own `<video>` element), `canvas`, or `auto`. The `type` **attribute** is only read once, when the element is
 added to the page, because it is not one of the observed attributes. To change it later, set the **property**
-(`el.type = 'canvas'`) and start playback again. VP8, VP9 and AV1 streams currently ignore this setting.
+(`el.type = 'canvas'`) and start playback again. `video` is ignored for a VP8, VP9
+or AV1 stream that the browser cannot play that way.
 
 ### Handling a 401 (credentials required / rejected)
 

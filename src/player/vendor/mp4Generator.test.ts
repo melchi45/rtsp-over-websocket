@@ -187,3 +187,27 @@ describe('mp4Generator video trun composition-time-offset (CTS)', () => {
     expect(Array.from(segment.subarray(mdat.payloadStart, mdat.payloadEnd))).toEqual(Array.from(data));
   });
 });
+
+describe('REQ-PLY-159: key frames of VP9 and AV1 segments', () => {
+  const samples = ['P', 'I', 'P'].map((frameType, n) => ({ size: n + 1, frameDuration: 300, compositionTimeOffset: 0, frameInfo: { frameType } })) as unknown as Mp4Sample[];
+  const segment = (hasKeyFrameFlags?: boolean) => {
+    const data = mediaSegment(0, [{ id: 1, samples, baseMediaDecodeTime: 0, type: 'video', hasKeyFrameFlags }], new Uint8Array(6));
+    const moof = findChildBox(data, 0, data.length, 'moof');
+    const traf = findChildBox(data, moof.payloadStart, moof.payloadEnd, 'traf');
+    const trun = findChildBox(data, traf.payloadStart, traf.payloadEnd, 'trun');
+    return { moof, mdat: findChildBox(data, 0, data.length, 'mdat'), view: new DataView(data.buffer, trun.payloadStart, trun.size - 8) };
+  };
+
+  it('marks each sample as what it is, and points at the data', () => {
+    const { mdat, view } = segment(true);
+    expect([0, 1, 2].map((n) => view.getUint32(12 + 16 * n + 8))).toEqual([0x01010000, 0x02000000, 0x01010000]);
+    expect([0, 1, 2].map((n) => view.getUint32(12 + 16 * n + 4))).toEqual([1, 2, 3]);
+    expect(view.getUint32(8)).toBe(mdat.payloadStart);
+  });
+
+  it('leaves the other codecs as they were', () => {
+    const { mdat, view } = segment();
+    expect(view.getUint32(0)).toBe(0x01000b05);
+    expect(view.getUint32(8)).toBe(mdat.payloadStart);
+  });
+});

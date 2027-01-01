@@ -8021,3 +8021,10 @@ away, 5 now. `Transport`'s own "500 ms" retry never did anything: `Connect()` re
 The first attempt is still immediate and synchronous, and the defaults never give up, so a page that knows nothing of this sees the same events
 as before, only fewer. No `statechange` is sent while it waits: wisenet-camera-discovery disables its Stop button on STOPPED, and the user must be
 able to end the wait.
+
+## Key frame flags for VP9 and AV1 only (REQ-PLY-159, 2027-01-01)
+
+Corrects "`mediaCallback`: samples instead of segments" above, which says that true flags would bring nothing for playing. That holds for H.264 and
+H.265: Chrome looks into the picture. For VP9 and AV1 it believes the container. A second init segment (the audio format becomes known) makes it
+wait for a key frame, and it took the first sample of the next segment for one: `PIPELINE_ERROR_DECODE`, and again after each reconnect. VP9 was
+reproduced and fixed with the test pattern. AV1 takes the same way but was not played: ffmpeg 6.1 cannot send it.

@@ -1119,7 +1119,7 @@ trex = function (track, sampleDuration) {
 };
 
 (function () {
-  var audioTrun, videoTrun, trunHeader, trunHeader1, trunHeader1Cts;
+  var audioTrun, videoTrun, videoTrunWithFlags, trunHeader, trunHeader1, trunHeader1Cts;
 
   // This method assumes all samples are uniform. That is, if a
   // duration is present for the first sample, it will be present for
@@ -1198,9 +1198,32 @@ trex = function (track, sampleDuration) {
     ];
   };
 
+  // For VP9 and AV1 (REQ-PLY-159): which samples are key frames. The other variants call the first sample of every segment
+  // one. Chrome corrects that for H.264/H.265 by looking into the picture, but believes it for these two.
+  videoTrunWithFlags = function (samples, offset) {
+    var bytes, view, at;
+    bytes = new Uint8Array(12 + 16 * samples.length);
+    view = new DataView(bytes.buffer);
+    view.setUint32(0, 0x01000F01); // version 1; data-offset | duration | size | flags | composition-time-offset
+    view.setUint32(4, samples.length);
+    view.setUint32(8, offset + 8 + bytes.length);
+    at = 12;
+    samples.forEach(function (sample) {
+      view.setUint32(at, sample.frameDuration || 0);
+      view.setUint32(at + 4, sample.size);
+      view.setUint32(at + 8, sample.frameInfo.frameType === 'I' ? 0x02000000 : 0x01010000); // depends on no other / not a sync sample
+      view.setInt32(at + 12, sample.compositionTimeOffset | 0);
+      at += 16;
+    });
+    return box(types.trun, bytes);
+  };
+
   videoTrun = function (track, offset) {
     var bytes, samples, sample, i, cts;
     samples = track.samples || [];
+    if (track.hasKeyFrameFlags) {
+      return videoTrunWithFlags(samples, offset);
+    }
     if (samples[0].frameDuration == null) {
       offset += 8 + 12 + 4 + (4 * samples.length); // size
       bytes = trunHeader(samples, offset);

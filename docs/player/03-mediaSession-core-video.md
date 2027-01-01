@@ -29,6 +29,7 @@ player-facing hub (`MediaRouter`), the SUNAPI-metadata parser, and the video cod
 | 2026-09-08 | Memory-leak audit (`transport`/`mediaSession` first, per direct user request): fixed `MediaRouter.terminate()` never clearing the `minimapUpdateTimer` `setInterval` or closing an in-progress `backupProvider`, and `Session.removeEventListener()` silently no-op-ing for `'rtcp'`/`'waiting'`. See this file's `terminate()`/`addEventListener`/`removeEventListener` Method Analysis entries above, `02-network.md`'s matching `clearTransport()` entry (same audit, the `Transport` self-reconnect leak), and `MEMORY.md`. |
 | 2026-09-08 | `AudioPlayerLike` gained an optional `audioEncoderMode?: string` field, and `createAudioPlayer()`/`set audioEncoderMode()` now push the `audioencodermode` attribute's value into it — extending that attribute from encode-only (`WebCodecsAudioEncoder`, talk-back) to also selecting the AAC **decode** tier in canvas-tag mode. Requested directly by the user, whose motivation was `vendor/ffmpegAAC.decoder.js`'s fixed 160MiB asm.js heap. See `createAudioPlayer`'s own bullet below, and `06-listen-audio.md`'s new `AACWebCodecsAudioDecoder` section for the decoder this selects. |
 | 2027-01-01 | Fixed a diagram that did not render (a `;` or `{}` inside a Mermaid label). |
+| 2027-01-01 | `selectVideoPlayer()`: `type="canvas"` is honoured for VP8, VP9 and AV1 too; `"video"` only where the browser supports it (REQ-PLY-158) |
 
 ---
 
