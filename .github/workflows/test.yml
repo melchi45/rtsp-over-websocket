@@ -47,4 +47,5 @@ jobs:
       - name: End-to-end test
         env:
           MEDIAMTX_BIN: ${{ runner.temp }}/mediamtx/mediamtx
+          MEDIAMTX_CONFIG: ${{ runner.temp }}/mediamtx/mediamtx.yml
         run: npm run test:e2e
