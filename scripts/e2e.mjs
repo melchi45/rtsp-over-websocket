@@ -451,13 +451,33 @@ try {
   await play(page, 1);
   await plays(page, 'the test pattern plays again');
 
+  // The menu with the keyboard only, on a Korean page.
+  await page.evaluate(() => {
+    document.documentElement.lang = 'ko';
+    document.querySelector('#p').tabIndex = 0;
+    document.querySelector('#p').focus();
+    document.querySelector('#p').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); // what the menu key does; a headless Chrome has none
+  });
+  const focused = () => page.evaluate(() => document.activeElement.textContent);
+  assert.equal(await focused(), '통계');
+  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await focused(), '객체 감지');
+  await page.keyboard.press('Escape');
+  assert.ok(await page.evaluate(() => document.activeElement.id === 'p' && !document.querySelector('#p .menu').checkVisibility()));
+  console.log('ok - the menu in Korean, with the keyboard');
+
   await stopServer();
+  const status = (text) => until(text, () => page.evaluate((text) => document.querySelector('#p [role="status"]')?.textContent === text, text), 40000);
+  await status('연결이 끊겼습니다. 다시 연결합니다.');
   const attempts = await until('four reconnect attempts', async () => { const list = await seen(page, 'reconnecting'); return list.length >= 4 && list; });
   assert.deepEqual(attempts.slice(0, 4).map((event) => event.detail.delay), [0, 1000, 2000, 4000]);
   console.log('ok - waits longer before each attempt while the server is away');
   await startServer();
   await startSession('H264', 0);
   await plays(page, 'plays again by itself when the server is back');
+  await status('다시 재생합니다.');
+  console.log('ok - says that the stream was lost and is back');
 
   await page.evaluate(() => document.querySelector('#p').stop());
   const before = (await seen(page, 'reconnecting')).length;

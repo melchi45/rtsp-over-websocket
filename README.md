@@ -655,6 +655,31 @@ el.addEventListener('reconnectfailed', () => show('The camera does not answer.')
 | Save the picture with the event boxes | `el.capture('name', { overlay: true })` |
 | How long event boxes stay without news | `el.onvifFrameTimeout = 5000` (milliseconds; `0`: until the next ones) |
 
+### Language, keyboard and screen readers
+
+The menu (right-click) is in the language of the page: the player follows the `lang` attribute of its own element or of the nearest
+element around it, as everything in HTML does, also when it changes. There is nothing else to set.
+
+```html
+<html lang="ko"> ... <rtsp-over-websocket lang="ja" ...></rtsp-over-websocket>
+```
+
+Korean, Japanese, Chinese (Simplified and Traditional), Spanish, French, German and Portuguese are included; all other languages, and a page without `lang`,
+get English. The statistics panel and the event names over the picture stay English.
+
+| Key in the menu | What it does |
+| --- | --- |
+| <kbd>↑</kbd> <kbd>↓</kbd> <kbd>Home</kbd> <kbd>End</kbd> | Move |
+| <kbd>→</kbd> / <kbd>←</kbd> | Open / close a group |
+| <kbd>Enter</kbd> or <kbd>Space</kbd> | Use the row |
+| <kbd>Esc</kbd> | Close; the focus goes back to the player |
+
+The menu opens with the menu key or <kbd>Shift</kbd>+<kbd>F10</kbd> while the player has the focus. For that it needs `tabindex="0"`, or
+`shortcuts`, which sets it. It does not take part in the page's <kbd>Tab</kbd> order by itself.
+
+A screen reader hears the player as "Video, channel 3" (your own `aria-label` wins), the menu with its states, and when the stream is lost and when it is back. Whoever
+has asked the system for less motion sees alarms and the network ball in their colors, without blinking.
+
 ### Recording and analysis
 
 The player writes the camera's own data into an MP4 file. Nothing is encoded again, so the quality stays the same and it costs little.

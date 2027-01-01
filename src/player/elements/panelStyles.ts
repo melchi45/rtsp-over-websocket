@@ -1037,3 +1037,16 @@ export const CONTEXT_MENU_DEWARP_STYLE =
   '.menu .dewarp-mode-row.active::before{\r\n' +
   "content: '✓';\r\n" +
   '}';
+
+/** REQ-PLY-175, 176: room between a longer text and its switch; where the keyboard is. */
+export const CONTEXT_MENU_FOCUS_STYLE =
+  '.menu .onvif-overlay-row, .menu .audio-toggle-row, .menu .audio-volume-row, .menu .submenu-trigger-header{\r\n' + 'gap: 10px;\r\n' + 'white-space: nowrap;\r\n' + '}\r\n' +
+  '.menu [role^="menuitem"]:focus{\r\n' + 'outline: none;\r\n' + '}\r\n' +
+  '.menu [role^="menuitem"]:focus-visible{\r\n' + 'outline: 2px solid #8AB4FF;\r\n' + 'outline-offset: -2px;\r\n' + '}';
+
+/** REQ-PLY-176: for someone who asked the system for less motion, what blinks without end stands still at
+ * its first picture. Paused and not removed: the alarm colors are only in the animations. */
+export const REDUCED_MOTION_STYLE =
+  '@media (prefers-reduced-motion: reduce){\r\n' +
+  'rtsp-over-websocket .ball, .onvif-motion-detection-roi-rect, .onvif-motion-detection-roi-ring, .onvif-motion-detection-roi-label::before, ' +
+  '.onvif-temperature-difference-badge{\r\n' + 'animation-play-state: paused !important;\r\n' + '-webkit-animation-play-state: paused !important;\r\n' + '}\r\n' + '}';

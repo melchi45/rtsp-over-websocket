@@ -4,6 +4,8 @@ import { AuthError } from '../exceptions/AuthError';
 import { SunapiError } from '../exceptions/SunapiError';
 import { fromHex, toHex } from '../util/hex';
 import { drawOverPicture } from '../util/captureOverlay';
+import { translate, type Text } from '../util/language';
+import { handleMenuKey, prepareMenu, updateMenu, visibleItems } from './contextMenuAccess';
 import { shortcutFor, type ShortcutAction } from '../util/shortcuts';
 import { saveAs } from 'file-saver';
 import { Recorder, type RecordedFile, type RecordingOptions } from '../recording/recorder';
@@ -776,6 +778,7 @@ export class RTSPOverWebSocket extends HTMLElement {
         const temp = this._channel;
         if (newValue === null || newValue === 'null') {
           this._channel = null;
+          this.applyAccessibleName();
           this.dispatch('changechannel', { channel: this._channel });
           break;
         } else if (parseInt(newValue, 10) < 1) {
@@ -790,6 +793,8 @@ export class RTSPOverWebSocket extends HTMLElement {
 
         this._channel = parseInt(newValue, 10) - 1;
         this.info.device.channelId = this._channel;
+
+        this.applyAccessibleName();
 
         if (this._channel !== temp) {
           this.dispatch('changechannel', { channel: this._channel });
@@ -1138,6 +1143,11 @@ export class RTSPOverWebSocket extends HTMLElement {
   }
 
   connectedCallback(): void {
+    this.applyAccessibleName();
+    if (typeof MutationObserver !== 'undefined') {
+      this.languageObserver ??= new MutationObserver(() => this.applyLanguage());
+      for (const element of [document.documentElement, this]) this.languageObserver.observe(element, { attributes: true, attributeFilter: ['lang'] });
+    }
     try {
       // Kick off the AAC audio decoder's classic-script Module load now,
       // well before the RTSP session negotiates codecs and any AAC frame
@@ -1372,6 +1382,7 @@ export class RTSPOverWebSocket extends HTMLElement {
    * to call more than once for the same reason.
    */
   disconnectedCallback(): void {
+    this.languageObserver?.disconnect();
     this.setPictureCallback(null);
     this.setAutoProfile(null);
     this.visibilityWatch?.stop();
@@ -1685,11 +1696,11 @@ export class RTSPOverWebSocket extends HTMLElement {
         this._clickCount = this._clickCount === 0 || this._clickCount === 2 ? 1 : this._clickCount;
 
         if (position.x <= Number(this.width) / 2 - margin) {
-          (this.rewindSpanElement as HTMLElement).innerHTML = (10 * this._clickCount).toString() + ' seconds';
+          (this.rewindSpanElement as HTMLElement).innerHTML = translate(this, '{n} seconds', { n: 10 * this._clickCount });
           (this.rewindElement as HTMLElement).classList.add('animate-in');
           direction = -1;
         } else if (position.x > Number(this.width) / 2 + margin) {
-          (this.forwardSpanElement as HTMLElement).innerHTML = (10 * this._clickCount).toString() + ' seconds';
+          (this.forwardSpanElement as HTMLElement).innerHTML = translate(this, '{n} seconds', { n: 10 * this._clickCount });
           (this.forwardElement as HTMLElement).classList.add('animate-in');
           direction = 1;
         } else {
@@ -2626,11 +2637,15 @@ export class RTSPOverWebSocket extends HTMLElement {
     if (next === null) {
       const attempts = this.reconnectPolicy.count;
       this._retryFlag = false;
+      this.lostConnection = false;
+      this.announce('The connection could not be restored.');
       this.dispatch('reconnectfailed', { error: errorCode, attempts });
       this.dispatch('statechange', { error: errorCode, readyState: this.readyState, message: `gave up after ${attempts} reconnect attempts` });
       return;
     }
     const player = this.player;
+    if (!this.lostConnection) this.announce('Connection lost. Connecting again.');
+    this.lostConnection = true;
     this.dispatch('reconnecting', { error: errorCode, attempt: next.attempt, maxAttempts: this.reconnectPolicy.maxAttempts, delay: next.delay });
     // A listener may have called stop() or play(), or discarded the player.
     if (this.reconnectPolicy.count !== next.attempt || this.player !== player) return;
@@ -3754,7 +3769,7 @@ export class RTSPOverWebSocket extends HTMLElement {
 
     const rewindSpanElement = document.createElement('span');
     rewindSpanElement.className = 'rewind';
-    rewindSpanElement.innerHTML = '10 seconds';
+    rewindSpanElement.textContent = translate(this, '{n} seconds', { n: 10 });
 
     rewindElement.appendChild(rewindIconElement);
     rewindElement.appendChild(rewindSpanElement);
@@ -3772,7 +3787,7 @@ export class RTSPOverWebSocket extends HTMLElement {
 
     const forwardSpanElement = document.createElement('span');
     forwardSpanElement.className = 'forward';
-    forwardSpanElement.innerHTML = '10 seconds';
+    forwardSpanElement.textContent = translate(this, '{n} seconds', { n: 10 });
 
     forwardElement.appendChild(forwardIconElement);
     forwardElement.appendChild(forwardSpanElement);
@@ -4369,7 +4384,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       // Off; the dot's color carries the "no audio available" case text
       // can't compactly show inline, with the full word still reachable
       // as a tooltip.
-      this.audioToggleStateElement.setAttribute('title', !available ? 'N/A' : muted ? 'Off' : 'On');
+      this.audioToggleStateElement.setAttribute('title', translate(this, !available ? 'Not available' : muted ? 'Off' : 'On'));
     }
     if (this.audioVolumeRowElement !== undefined && this.audioVolumeRowElement !== null) {
       this.audioVolumeRowElement.style.display = available && !muted ? 'flex' : 'none';
@@ -4389,6 +4404,7 @@ export class RTSPOverWebSocket extends HTMLElement {
         button.classList.toggle('active', level === currentVolume);
       }
     }
+    this.updateContextMenu();
   }
 
   /** REQ-PLY-115 (revised): the "ONVIF Event" toggle row is now always
@@ -4570,6 +4586,7 @@ export class RTSPOverWebSocket extends HTMLElement {
     if (this._network) {
       if (!this.checkStyle('.network_state_wrapper')) {
         this.appendStyle(panelStyles.NETWORK_STATE_WRAPPER_STYLE);
+        this.appendStyle(panelStyles.REDUCED_MOTION_STYLE);
       }
       if (!this.checkStyle('.ball')) {
         this.appendStyle(panelStyles.BALL_STYLE);
@@ -4596,15 +4613,8 @@ export class RTSPOverWebSocket extends HTMLElement {
       if (this.networkStateElement === undefined || this.networkStateElement === null) {
         this.networkStateElement = document.createElement('div');
         this.dotElement = document.createElement('div');
-        this.applyNetworkStateDotClass();
-        this.networkStateElement.appendChild(this.dotElement);
-        this.networkStateElement.setAttribute('class', 'network_state_wrapper');
-        this.appendChild(this.networkStateElement);
-      } else if (this.networkStateElement !== undefined && this.networkStateElement !== null && this.dotElement !== undefined && this.dotElement !== null) {
-        this.applyNetworkStateDotClass();
-      }
-
-      if (this.dotElement !== undefined && this.dotElement !== null) {
+        this.dotElement.setAttribute('role', 'button');
+        this.dotElement.tabIndex = 0;
         this.dotElement.addEventListener('click', () => {
           const statisticsAttributeValue = this.getAttribute('statistics');
           if (statisticsAttributeValue === 'false') {
@@ -4613,6 +4623,18 @@ export class RTSPOverWebSocket extends HTMLElement {
             this.setAttribute('statistics', '');
           }
         });
+        this.dotElement.addEventListener('keydown', (event) => {
+          if (event.key !== 'Enter' && event.key !== ' ') return;
+          event.preventDefault();
+          event.stopPropagation(); // Space also pauses, with `shortcuts`
+          (event.currentTarget as HTMLElement).click();
+        });
+        this.applyNetworkStateDotClass();
+        this.networkStateElement.appendChild(this.dotElement);
+        this.networkStateElement.setAttribute('class', 'network_state_wrapper');
+        this.appendChild(this.networkStateElement);
+      } else if (this.networkStateElement !== undefined && this.networkStateElement !== null && this.dotElement !== undefined && this.dotElement !== null) {
+        this.applyNetworkStateDotClass();
       }
     }
   }
@@ -4636,6 +4658,10 @@ export class RTSPOverWebSocket extends HTMLElement {
         dot.setAttribute('class', 'lightgreen ball');
         break;
     }
+    // The color alone says nothing to a screen reader, or to someone who cannot tell red from green.
+    const label = translate(this, 'Network: {state}', { state: translate(this, this._networkState.replace('_', ' ') as Text) });
+    dot.setAttribute('aria-label', label);
+    dot.title = label;
   }
 
   /** Clamps `this.contextmenuElement`'s current `left`/`top` so it stays
@@ -4665,6 +4691,53 @@ export class RTSPOverWebSocket extends HTMLElement {
     if (currentTop > maxTop) el.style.top = `${maxTop}px`;
   }
 
+  private internals: ElementInternals | null = null;
+  private languageObserver: MutationObserver | null = null;
+  private statusElement: HTMLElement | null = null;
+  private lostConnection = false;
+
+  /** REQ-PLY-176: role and name of the player. Through ElementInternals, so that they are only the
+   * default: `role` and `aria-label` on the element win, and the page finds no attribute it did not set. */
+  private applyAccessibleName(): void {
+    try {
+      this.internals ??= this.attachInternals();
+      this.internals.role = 'group';
+      this.internals.ariaLabel = this._channel === null ? translate(this, 'Video') : translate(this, 'Video, channel {n}', { n: this._channel + 1 });
+    } catch {
+      // A browser without it, or jsdom, which has it half: no name is no reason not to play.
+    }
+  }
+
+  /** REQ-PLY-175: everything on the screen again in the language of the page. */
+  private applyLanguage(): void {
+    this.applyAccessibleName();
+    if (this.dotElement !== undefined && this.dotElement !== null) this.applyNetworkStateDotClass();
+    this.applyAudioMenuState(); // also the rest of the menu
+  }
+
+  /** REQ-PLY-176: tells a screen reader, once each, that the stream is lost, back, or given up. */
+  private announce(text: Text): void {
+    if (this.statusElement === null) {
+      this.statusElement = document.createElement('div');
+      this.statusElement.setAttribute('role', 'status');
+      this.statusElement.style.cssText = 'position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap';
+      this.appendChild(this.statusElement);
+    }
+    // Later: a screen reader only reads changes of an area it already knows.
+    const element = this.statusElement;
+    setTimeout(() => (element.textContent = translate(this, text)), 100);
+  }
+
+  /** Texts in the language of the page, and states for a screen reader. */
+  private updateContextMenu(): void {
+    if (this.contextmenuElement === undefined || this.contextmenuElement === null) return;
+    const states: Record<string, boolean> = {
+      'Statistics': this.statistics === true, 'Network State': this._network === true, 'Controls': this._controls === true,
+      'Channel': this._channelLabel === true, 'Minimap': this._minimap === true, 'Show bestshot': this._showBestshot === true
+    };
+    updateMenu(this.contextmenuElement, (text) => states[text] === true);
+  }
+
   private contextmenuDiv(e?: MouseEvent): void {
     if (!this.checkStyle('.menu')) {
       this.appendStyle(panelStyles.CONTEXT_MENU_STYLE);
@@ -4677,12 +4750,16 @@ export class RTSPOverWebSocket extends HTMLElement {
       this.appendStyle(panelStyles.ONVIF_MOTION_DETECTION_STYLE);
       this.appendStyle(panelStyles.ONVIF_TEMPERATURE_DIFFERENCE_STYLE);
       this.appendStyle(panelStyles.CONTEXT_MENU_DEWARP_STYLE);
+      this.appendStyle(panelStyles.CONTEXT_MENU_FOCUS_STYLE);
+      this.appendStyle(panelStyles.REDUCED_MOTION_STYLE);
     }
 
     const toggleMenu = (command: 'show' | 'hide'): void => {
       if (this.contextmenuElement === undefined || this.contextmenuElement === null) return;
+      const hadFocus = this.contextmenuElement.contains(document.activeElement);
       this.contextmenuElement.style.display = command === 'show' ? 'block' : 'none';
       this.menuVisible = command === 'show';
+      if (command === 'hide' && hadFocus) this.focus();
     };
 
     if (typeof this.contextmenuElement === 'undefined' || this.contextmenuElement === null) {
@@ -4711,10 +4788,10 @@ export class RTSPOverWebSocket extends HTMLElement {
       dewarpHeaderElement.setAttribute('class', 'submenu-trigger-header');
       const dewarpLabelElement = document.createElement('span');
       dewarpLabelElement.setAttribute('class', 'submenu-trigger-label');
-      dewarpLabelElement.innerText = 'Dewarp';
+      dewarpLabelElement.textContent = 'Dewarp';
       const dewarpArrowElement = document.createElement('span');
       dewarpArrowElement.setAttribute('class', 'submenu-trigger-arrow');
-      dewarpArrowElement.innerText = '›';
+      dewarpArrowElement.textContent = '›';
       dewarpHeaderElement.appendChild(dewarpLabelElement);
       dewarpHeaderElement.appendChild(dewarpArrowElement);
       dewarpGroupElement.appendChild(dewarpHeaderElement);
@@ -4724,7 +4801,7 @@ export class RTSPOverWebSocket extends HTMLElement {
         const row = document.createElement('div');
         row.setAttribute('class', 'menu-option dewarp-mode-row');
         row.setAttribute('data-dewarp-mode', mode);
-        row.innerText = label;
+        row.textContent = label;
         dewarpSubmenuElement.appendChild(row);
         return row;
       });
@@ -4766,10 +4843,10 @@ export class RTSPOverWebSocket extends HTMLElement {
       audioGroupHeaderElement.setAttribute('class', 'submenu-trigger-header');
       const audioGroupLabelElement = document.createElement('span');
       audioGroupLabelElement.setAttribute('class', 'submenu-trigger-label');
-      audioGroupLabelElement.innerText = 'Audio';
+      audioGroupLabelElement.textContent = 'Audio';
       const audioGroupArrowElement = document.createElement('span');
       audioGroupArrowElement.setAttribute('class', 'submenu-trigger-arrow');
-      audioGroupArrowElement.innerText = '›';
+      audioGroupArrowElement.textContent = '›';
       audioGroupHeaderElement.appendChild(audioGroupLabelElement);
       audioGroupHeaderElement.appendChild(audioGroupArrowElement);
       audioGroupElement.appendChild(audioGroupHeaderElement);
@@ -4781,7 +4858,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       audioToggleRowElement.setAttribute('class', 'menu-option audio-toggle-row');
       const audioToggleLabelElement = document.createElement('span');
       audioToggleLabelElement.setAttribute('class', 'audio-toggle-label');
-      audioToggleLabelElement.innerText = 'On/Off';
+      audioToggleLabelElement.textContent = 'On/Off';
       const audioToggleSwitchElement = document.createElement('span');
       audioToggleSwitchElement.setAttribute('class', 'audio-toggle-switch');
       audioToggleSwitchElement.setAttribute('data-action', 'toggle-mute');
@@ -4802,7 +4879,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       audioVolumeRowElement.setAttribute('class', 'menu-option audio-volume-row');
       const audioVolumeLabelElement = document.createElement('span');
       audioVolumeLabelElement.setAttribute('class', 'audio-volume-label');
-      audioVolumeLabelElement.innerText = 'Volume';
+      audioVolumeLabelElement.textContent = 'Volume';
       const audioVolumeLevelsElement = document.createElement('span');
       audioVolumeLevelsElement.setAttribute('class', 'audio-volume-levels');
       const audioVolumeButtons: HTMLElement[] = [];
@@ -4870,10 +4947,10 @@ export class RTSPOverWebSocket extends HTMLElement {
       onvifEventGroupHeaderElement.setAttribute('class', 'submenu-trigger-header');
       const onvifEventGroupLabelElement = document.createElement('span');
       onvifEventGroupLabelElement.setAttribute('class', 'submenu-trigger-label');
-      onvifEventGroupLabelElement.innerText = 'Onvif Event';
+      onvifEventGroupLabelElement.textContent = 'Onvif Event';
       const onvifEventGroupArrowElement = document.createElement('span');
       onvifEventGroupArrowElement.setAttribute('class', 'submenu-trigger-arrow');
-      onvifEventGroupArrowElement.innerText = '›';
+      onvifEventGroupArrowElement.textContent = '›';
       onvifEventGroupHeaderElement.appendChild(onvifEventGroupLabelElement);
       onvifEventGroupHeaderElement.appendChild(onvifEventGroupArrowElement);
       onvifEventGroupElement.appendChild(onvifEventGroupHeaderElement);
@@ -4896,7 +4973,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       onvifOverlayRowElement.setAttribute('class', 'menu-option onvif-overlay-row');
       const onvifOverlayLabelElement = document.createElement('span');
       onvifOverlayLabelElement.setAttribute('class', 'onvif-overlay-label');
-      onvifOverlayLabelElement.innerText = 'Object Detection';
+      onvifOverlayLabelElement.textContent = 'Object Detection';
       const onvifOverlayStateElement = document.createElement('span');
       onvifOverlayStateElement.setAttribute('class', 'onvif-overlay-state-dot');
       const onvifOverlayControlsElement = document.createElement('span');
@@ -4936,7 +5013,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       motionDetectionRowElement.setAttribute('class', 'menu-option onvif-overlay-row motion-detection-row');
       const motionDetectionLabelElement = document.createElement('span');
       motionDetectionLabelElement.setAttribute('class', 'onvif-overlay-label');
-      motionDetectionLabelElement.innerText = 'Motion Detection';
+      motionDetectionLabelElement.textContent = 'Motion Detection';
       const motionDetectionSwitch = createSwitch({
         initialValue: false,
         ariaLabel: 'Toggle Motion Detection overlay',
@@ -4979,7 +5056,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       fireDetectionRowElement.setAttribute('class', 'menu-option onvif-overlay-row fire-detection-row');
       const fireDetectionLabelElement = document.createElement('span');
       fireDetectionLabelElement.setAttribute('class', 'onvif-overlay-label');
-      fireDetectionLabelElement.innerText = 'Fire Detection';
+      fireDetectionLabelElement.textContent = 'Fire Detection';
       const fireDetectionSwitch = createSwitch({
         initialValue: false,
         ariaLabel: 'Toggle Fire Detection label overlay',
@@ -5005,7 +5082,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       digitalInputRowElement.setAttribute('class', 'menu-option onvif-overlay-row digital-input-row');
       const digitalInputLabelElement = document.createElement('span');
       digitalInputLabelElement.setAttribute('class', 'onvif-overlay-label');
-      digitalInputLabelElement.innerText = 'Digital Input';
+      digitalInputLabelElement.textContent = 'Digital Input';
       const digitalInputSwitch = createSwitch({
         initialValue: false,
         ariaLabel: 'Toggle Digital Input label overlay',
@@ -5024,7 +5101,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       relayRowElement.setAttribute('class', 'menu-option onvif-overlay-row relay-row');
       const relayLabelElement = document.createElement('span');
       relayLabelElement.setAttribute('class', 'onvif-overlay-label');
-      relayLabelElement.innerText = 'Relay';
+      relayLabelElement.textContent = 'Relay';
       const relaySwitch = createSwitch({
         initialValue: false,
         ariaLabel: 'Toggle Relay label overlay',
@@ -5043,7 +5120,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       audioDetectionRowElement.setAttribute('class', 'menu-option onvif-overlay-row audio-detection-row');
       const audioDetectionLabelElement = document.createElement('span');
       audioDetectionLabelElement.setAttribute('class', 'onvif-overlay-label');
-      audioDetectionLabelElement.innerText = 'Audio Detection';
+      audioDetectionLabelElement.textContent = 'Audio Detection';
       const audioDetectionSwitch = createSwitch({
         initialValue: false,
         ariaLabel: 'Toggle Audio Detection label overlay',
@@ -5067,7 +5144,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       smokeRowElement.setAttribute('class', 'menu-option onvif-overlay-row smoke-row');
       const smokeLabelElement = document.createElement('span');
       smokeLabelElement.setAttribute('class', 'onvif-overlay-label');
-      smokeLabelElement.innerText = 'Smoke';
+      smokeLabelElement.textContent = 'Smoke';
       const smokeSwitch = createSwitch({
         initialValue: false,
         ariaLabel: 'Toggle Smoke object overlay',
@@ -5092,7 +5169,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       fireRowElement.setAttribute('class', 'menu-option onvif-overlay-row fire-row');
       const fireLabelElement = document.createElement('span');
       fireLabelElement.setAttribute('class', 'onvif-overlay-label');
-      fireLabelElement.innerText = 'Fire';
+      fireLabelElement.textContent = 'Fire';
       const fireSwitch = createSwitch({
         initialValue: false,
         ariaLabel: 'Toggle Fire object overlay',
@@ -5124,7 +5201,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       earlyFireDetectionRowElement.setAttribute('class', 'menu-option onvif-overlay-row early-fire-detection-row');
       const earlyFireDetectionLabelElement = document.createElement('span');
       earlyFireDetectionLabelElement.setAttribute('class', 'onvif-overlay-label');
-      earlyFireDetectionLabelElement.innerText = 'Early Fire Detection';
+      earlyFireDetectionLabelElement.textContent = 'Early Fire Detection';
       const earlyFireDetectionSwitch = createSwitch({
         initialValue: false,
         ariaLabel: 'Toggle Early Fire Detection overlay',
@@ -5161,7 +5238,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       temperatureCoordinateRowElement.setAttribute('class', 'menu-option onvif-overlay-row temperature-coordinate-row');
       const temperatureCoordinateLabelElement = document.createElement('span');
       temperatureCoordinateLabelElement.setAttribute('class', 'onvif-overlay-label');
-      temperatureCoordinateLabelElement.innerText = 'Coordinate';
+      temperatureCoordinateLabelElement.textContent = 'Coordinate';
       const temperatureCoordinateSwitch = createSwitch({
         initialValue: false,
         ariaLabel: 'Toggle Min/Max temperature coordinate overlay',
@@ -5189,7 +5266,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       temperatureDifferenceRowElement.setAttribute('class', 'menu-option onvif-overlay-row temperature-difference-row');
       const temperatureDifferenceLabelElement = document.createElement('span');
       temperatureDifferenceLabelElement.setAttribute('class', 'onvif-overlay-label');
-      temperatureDifferenceLabelElement.innerText = 'Difference';
+      temperatureDifferenceLabelElement.textContent = 'Difference';
       const temperatureDifferenceSwitch = createSwitch({
         initialValue: false,
         ariaLabel: 'Toggle Temperature Difference banner',
@@ -5218,7 +5295,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       temperatureRoiRowElement.setAttribute('class', 'menu-option onvif-overlay-row temperature-roi-row');
       const temperatureRoiLabelElement = document.createElement('span');
       temperatureRoiLabelElement.setAttribute('class', 'onvif-overlay-label');
-      temperatureRoiLabelElement.innerText = 'Temperature';
+      temperatureRoiLabelElement.textContent = 'Temperature';
       const temperatureRoiSwitch = createSwitch({
         initialValue: false,
         ariaLabel: 'Toggle Box Temperature Detection ROI overlay',
@@ -5272,6 +5349,8 @@ export class RTSPOverWebSocket extends HTMLElement {
 
       this.contextmenuElement.appendChild(this.menuOptionElement);
       this.ensureRTSPOverWebSocketWrapper().appendChild(this.contextmenuElement);
+      prepareMenu(this.contextmenuElement, this.menuOptionElement);
+      this.contextmenuElement.addEventListener('keydown', (event) => handleMenuKey(this.contextmenuElement as HTMLElement, event, () => toggleMenu('hide')));
 
       // Stored on `this` (rather than an inline arrow function, which
       // `disconnectedCallback()` could never remove -- see
@@ -5302,11 +5381,12 @@ export class RTSPOverWebSocket extends HTMLElement {
         if (submenuTrigger !== null && target.closest('.submenu') === null) {
           ev.stopPropagation();
           submenuTrigger.classList.toggle('expanded');
+          this.updateContextMenu();
           this.clampContextMenuPosition();
           return;
         }
 
-        const label = target.innerHTML.toLowerCase();
+        const label = target.dataset.text?.toLowerCase();
 
         if (label === 'channel') {
           this._channelLabel = !this._channelLabel;
@@ -5415,6 +5495,9 @@ export class RTSPOverWebSocket extends HTMLElement {
       el.style.left = `${e.offsetX}px`;
       el.style.top = `${e.offsetY}px`;
       toggleMenu('show');
+      // With the focus in the player the menu was opened, or can be used, with the keyboard. Otherwise
+      // (a click into a page that is being typed in) the focus stays where it is.
+      if (this.contains((this.getRootNode() as Document).activeElement)) visibleItems(el)[0]?.focus({ preventScroll: true });
       // Refresh the Audio group before measuring below — showing/hiding
       // the volume row changes the menu's actual height, which the
       // boundary clamp needs to already account for. Every `.submenu`
@@ -5433,14 +5516,10 @@ export class RTSPOverWebSocket extends HTMLElement {
       this.clampContextMenuPosition();
     }
 
-    // legacy: `window.event.returnValue = false;` — relies on the deprecated
-    // `window.event` global (only populated by browsers that still support
-    // it, e.g. legacy IE / some Chromium versions, and only during a
-    // synchronous DOM-Level-0 handler dispatch like `oncontextmenu`). On
-    // browsers without it (Firefox), `window.event` is `undefined` and this
-    // throws. Reproduced as-is rather than guarded, since the crash itself
-    // is part of the legacy behavior on those browsers.
-    (window as unknown as { event: { returnValue: boolean } }).event.returnValue = false;
+    // Also without the player's own menu (`_useContextmenu`): the browser's menu does not open. There is no
+    // `window.event` when a script dispatches the event; this used to throw then.
+    const current = (window as unknown as { event?: Event }).event;
+    if (current) current.returnValue = false;
   }
 
   exitHandler(): void {
@@ -5688,6 +5767,8 @@ export class RTSPOverWebSocket extends HTMLElement {
       case '0x0000': {
         if (error.currentState === 'Play' || error.currentState === 'Playing' || error.currentState === 'Resume') {
           this._readyState = RTSPOverWebSocketPlayState.PLAYING;
+          if (this.lostConnection) this.announce('Playing again.');
+          this.lostConnection = false;
           this._timestampsSuspended = false; // issue #7
           const snapshotElement = document.getElementById('snapshot');
           if (snapshotElement !== null) {
@@ -6743,6 +6824,8 @@ export class RTSPOverWebSocket extends HTMLElement {
       switch (toHex(backup.errorCode)) {
         case '0x0600': {
           this._readyState = RTSPOverWebSocketPlayState.PLAYING;
+          if (this.lostConnection) this.announce('Playing again.');
+          this.lostConnection = false;
           this._timestampsSuspended = false; // issue #7
           this.dispatch('statechange', { readyState: this.readyState });
           this.dispatch('backupstatechange', backup as unknown as Record<string, unknown>);

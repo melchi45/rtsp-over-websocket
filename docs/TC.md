@@ -37,6 +37,7 @@
 | 2026-09-16 | Added TC-PLY-141b (confirms a `Window`-present inactive event still targets just that one window, not REQ-PLY-139's "clear everything" fallback) and TC-PLY-142b for REQ-PLY-144 (the "Motion Detection" switch re-dispatches `'motiondetectionshow'`/re-fetches the ROI catalog on every re-show, not just the first). |
 | 2027-01-01 | Coverage column corrected: many "Auto" rows pointed to test files that are not in this repository. TC-PLY-004 and TC-E2E-003 expected results updated. |
 | 2027-01-02 | Stage 5: TC-SRV-018, 019, 022, 037, 048, 065, 066 |
+| 2027-01-02 | TC-PLY-175, 176 |
 
 ---
 
@@ -261,3 +262,5 @@ Legend: **Auto** = covered by an existing automated test · **Manual** = exercis
 | TC-PLY-154 | REQ-PLY-154 | `VideoTagPlayer.mediaCallback.test.ts`: the picture after `setMediaCallback(callback)` is encoded as a key frame, the ones after it are not; `null` asks for none |
 | TC-PLY-153 | REQ-PLY-153 | `VideoTagPlayer.mediaCallback.test.ts`: samples with times, durations and key frames as in the segment; a late callback gets the init segment, `null` ends it; a callback that throws and a full queue disturb nothing; the router passes it to the running player |
 | TC-PLY-152 | REQ-PLY-152 | The SPS of a real camera (one reference frame, VUI without `bitstream_restriction`) and SPSs built in the test | Change the SPS alone, inside a sample and through `VideoTagPlayer`; also an SPS without VUI, with the information, with two reference frames, cut at every length, and an H.265 frame | The first two get `max_num_reorder_frames = 0` with size and codec string unchanged; NAL length and sample size follow; all others are returned unchanged. `util/h264NoReorder.test.ts`, `video/player/video/VideoTagPlayer.noReorder.test.ts`. |
+| TC-PLY-175 | REQ-PLY-175 | `RTSPOverWebSocket.access.test.ts`: tags, placeholders, nearest `lang`, a change, a shadow root, a row in Korean; `npm run test:e2e`. The translations were not read by native speakers |
+| TC-PLY-176 | REQ-PLY-176 | `RTSPOverWebSocket.access.test.ts`; `npm run test:e2e`: menu with keys, announcements. By hand: axe-core without findings on the open menu. Manual: a real screen reader |
