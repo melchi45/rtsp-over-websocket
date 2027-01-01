@@ -454,6 +454,7 @@ try {
   // The menu with the keyboard only, on a Korean page.
   await page.evaluate(() => {
     document.documentElement.lang = 'ko';
+    document.querySelector('#p').tabIndex = 0;
     document.querySelector('#p').focus();
     document.querySelector('#p').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); // what the menu key does; a headless Chrome has none
   });
