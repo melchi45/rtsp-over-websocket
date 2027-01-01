@@ -99,7 +99,7 @@ describe('VideoTagPlayer media callback', () => {
   it('reaches the running player and the next one', () => {
     const callback = vi.fn();
     const running = { setMediaCallback: vi.fn() };
-    const router = Object.assign(Object.create(MediaRouter.prototype) as MediaRouter, { _videoPlayer: running });
+    const router = Object.assign(Object.assign(Object.create(MediaRouter.prototype), { canvasMedia: { setCallback: () => undefined } }) as MediaRouter, { _videoPlayer: running });
     router.mediaCallback = callback;
     expect(running.setMediaCallback).toHaveBeenCalledWith(callback);
     router.mediaCallback = null;

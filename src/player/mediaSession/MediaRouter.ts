@@ -1,4 +1,5 @@
 import type { MediaCallback } from './mediaData';
+import { CanvasMedia } from '../recording/canvasMedia';
 import { H264SPSParser } from '../util/H264SPSParser';
 import { H265SPSParser } from '../util/H265SPSParser';
 import { parseVP8FrameHeader } from '../util/VP8HeaderParser';
@@ -432,6 +433,8 @@ export class MediaRouter {
   // exactly as before this feature existed.
   private _audioEncoderMode = 'auto';
   private _mediaCallback: MediaCallback | null = null;
+  /** REQ-PLY-165. */
+  private readonly canvasMedia = new CanvasMedia();
   private audioTalker: TalkLike | null = null;
 
   private metaDataParser: MetaDataParserLike | null = null;
@@ -612,6 +615,7 @@ export class MediaRouter {
   set mediaCallback(callback: MediaCallback | null) {
     this._mediaCallback = callback;
     this._videoPlayer?.setMediaCallback?.(callback);
+    this.canvasMedia.setCallback(callback);
   }
 
   get supportCovertAndOff(): boolean {
@@ -950,6 +954,10 @@ export class MediaRouter {
 
     if (self.player !== null) {
       videoInfo.dropOut = self.dropOut;
+      if (self.tagMode === 'canvas' && self._mediaCallback !== null && !self.isBackup) {
+        const profileTierLevel = streamData.codecType === 'H265' && videoInfo.frameType === 'I' ? (self.spsParser as H265SPSParser).getProfileTierLevel() : undefined;
+        self.canvasMedia.onVideo(streamData, { ...videoInfo, profileTierLevel });
+      }
       if (self.tagMode === 'video' && videoInfo.frameType === 'I') {
         // VP9/AV1: no spsParser-equivalent instance to reuse (see
         // parseNonSpsFrameSize) — the codec-info string is built directly
@@ -1047,6 +1055,8 @@ export class MediaRouter {
       if (self.isBackup === true && self.backupProvider !== null) {
         backupData = self.factories.cloneArray(streamData.frameData);
       }
+
+      if (self.tagMode === 'canvas' && self._mediaCallback !== null && !self.isBackup) self.canvasMedia.onAudio(streamData, audioInfo);
 
       if (self.player && self.player.onAudioData) {
         self.player.onAudioData(playMode, streamData, audioInfo);
@@ -1627,6 +1637,7 @@ export class MediaRouter {
 
   selectVideoPlayer(channelid: number, playMode: string, codecType: string, size: number, framerate: number | undefined): VideoPlayerLike | null {
     this.debugLog.debug('selectVideoPlayer()', { playMode, codecType, size, framerate });
+    this.canvasMedia.reset();
     if (this.player !== null) {
       this.player.close();
       this.player = null;

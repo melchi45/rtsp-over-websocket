@@ -620,7 +620,7 @@ el.play();
 // el.pause() / el.stop() / el.seeking(...) / etc. — see docs/player/01-elements-interface-exceptions.md
 ```
 
-`error`/`statechange` above are two of **39 events** the element can dispatch (`meta`, `waiting`,
+`error`/`statechange` above are two of **41 events** the element can dispatch (`meta`, `waiting`,
 `capture`, `statistics`, every `change*` attribute-change notification, ...) — see
 [docs/player/01-elements-interface-exceptions.md](docs/player/01-elements-interface-exceptions.md)'s
 `RTSPOverWebSocket` section (`dispatch()`) for each event's `detail` shape. The React wrapper's
@@ -654,6 +654,34 @@ el.addEventListener('reconnectfailed', () => show('The camera does not answer.')
 | Keys while the player has the focus | `<rtsp-over-websocket shortcuts>`: Space pause, M sound, F fullscreen, C capture, P small window, ↑ ↓ volume |
 | Save the picture with the event boxes | `el.capture('name', { overlay: true })` |
 | How long event boxes stay without news | `el.onvifFrameTimeout = 5000` (milliseconds; `0`: until the next ones) |
+
+### Recording and analysis
+
+The player writes the camera's own data into an MP4 file. Nothing is encoded again, so the quality stays the same and it costs little.
+
+```js
+el.startRecording();
+// later
+const [file] = el.stopRecording();            // { blob, seconds, startedAt }
+link.href = URL.createObjectURL(file.blob);
+
+// a file around each event of the camera: 5 s before, 10 s after
+el.addEventListener('recorded', ({ detail }) => save(detail.blob, detail.events));
+el.startEventRecording({ before: 5, after: 10, events: ['motion', 'fire'] });
+el.triggerRecording();                        // for something that only your page knows
+
+// the picture, 5 times per second, for an analysis
+el.setPictureCallback(async ({ bitmap }) => detect(bitmap), { fps: 5, width: 640 });
+```
+
+| Good to know | |
+| --- | --- |
+| Where the recording is | In the browser's memory until you save it. It ends at 1 GiB; change that with `maxBytes` |
+| When it begins | With the next key frame, usually within a second or two |
+| More than one file | When the camera changes its format, or after more than 5 s without a picture |
+| Not possible | VP8; MJPEG in a canvas. In a canvas, G.711 and G.726 sound is left out |
+
+To write the data yourself (to a disk, as MPEG-DASH), use `el.mediaCallback`.
 
 ### Choosing how the picture is drawn
 
