@@ -41,8 +41,7 @@ describe('REQ-PLY-174: the first segments and the audio format', () => {
     addKeyFrame(player);
     expect(player.appended).toEqual([]);
     player.setAudioInfo({ codecType: 'AAC', bitrate: 64, interleavedId: 2, channelCount: 2, samplingFrequencyIndex: 3, sampleRate: 48000 });
-    expect(kinds([...player.appended, ...player.segmentArray])).toEqual(['ftyp', 'moof']);
-    expect(player.appended).toHaveLength(1);
+    expect(kinds(player.appended)).toEqual(['ftyp', 'moof']);
   });
 
   it('does not wait for ever', () => {
