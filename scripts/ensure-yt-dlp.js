@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Runs before src/server starts (see package.json's start:server* scripts).
-// Checks the yt-dlp that a bare `which yt-dlp` resolves to; if
+// Checks the yt-dlp that PATH resolves to; if
 // ~/.local/bin/yt-dlp (the path src/server/config.ts's resolveYtDlpBinary()
 // prefers over PATH lookup — see its comment) doesn't exist yet, downloads
 // the latest standalone release there. Never fails the build/start: a
@@ -11,23 +11,15 @@
 
 const { execFileSync } = require('child_process');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const { which, LOCAL_YT_DLP } = require('./platform');
 
-const LOCAL_YT_DLP = path.join(os.homedir(), '.local', 'bin', 'yt-dlp');
-const DOWNLOAD_URL = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp';
+// The release files are named like the installed one: yt-dlp (needs Python), yt-dlp.exe (Windows).
+const DOWNLOAD_URL = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${path.basename(LOCAL_YT_DLP)}`;
 
 function getVersion(bin) {
   try {
     return execFileSync(bin, ['--version'], { encoding: 'utf8' }).trim();
-  } catch {
-    return null;
-  }
-}
-
-function whichYtDlp() {
-  try {
-    return execFileSync('which', ['yt-dlp'], { encoding: 'utf8' }).trim() || null;
   } catch {
     return null;
   }
@@ -46,8 +38,8 @@ function installLocalYtDlp() {
   console.log(`[ensure-yt-dlp] installed yt-dlp ${getVersion(LOCAL_YT_DLP)}`);
 }
 
-const resolved = whichYtDlp();
-console.log(`[ensure-yt-dlp] which yt-dlp: ${resolved || '(not found on PATH)'}${resolved ? ` (${getVersion(resolved)})` : ''}`);
+const resolved = which('yt-dlp');
+console.log(`[ensure-yt-dlp] yt-dlp on PATH: ${resolved || '(not found on PATH)'}${resolved ? ` (${getVersion(resolved)})` : ''}`);
 
 if (fs.existsSync(LOCAL_YT_DLP)) {
   console.log(`[ensure-yt-dlp] ${LOCAL_YT_DLP} already present (${getVersion(LOCAL_YT_DLP)}) — src/server prefers this path regardless of PATH order, skipping install.`);

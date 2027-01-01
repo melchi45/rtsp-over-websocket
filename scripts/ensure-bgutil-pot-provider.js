@@ -26,6 +26,7 @@ const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+const { sleep } = require('./platform');
 
 require('./loadEnv').loadEnv();
 
@@ -116,10 +117,6 @@ function resolveExtraCaCerts() {
   return fs.existsSync(debianBundle) ? debianBundle : undefined;
 }
 
-function sleep(ms) {
-  execFileSync('sleep', [String(ms / 1000)]);
-}
-
 async function main() {
   if (await checkReachable()) {
     console.log(`[ensure-bgutil-pot-provider] already reachable at ${HOST}:${PORT} — leaving it as-is.`);
@@ -160,6 +157,7 @@ async function main() {
     cwd: path.dirname(provider.mainJs),
     stdio: ['ignore', log, log],
     detached: true,
+    windowsHide: true,
     env
   });
   child.unref();
@@ -171,7 +169,7 @@ async function main() {
       console.log(`[ensure-bgutil-pot-provider] started pid ${child.pid}, reachable at ${HOST}:${PORT} (log: ${LOG_FILE})`);
       return;
     }
-    sleep(POLL_INTERVAL_MS);
+    await sleep(POLL_INTERVAL_MS);
   }
 
   console.warn(

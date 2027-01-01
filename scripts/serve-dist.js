@@ -11,6 +11,7 @@ const http = require('http');
 const https = require('https');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { which, isWindows } = require('./platform');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
@@ -41,9 +42,16 @@ function ensureSelfSignedCert() {
   if (fs.existsSync(CERT_KEY) && fs.existsSync(CERT_CRT)) {
     return;
   }
+  // Windows has no openssl of its own, but Git for Windows brings one that is not on PATH.
+  const gitOpenssl = path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Git', 'usr', 'bin', 'openssl.exe');
+  const openssl = which('openssl') || (isWindows && fs.existsSync(gitOpenssl) ? gitOpenssl : null);
+  if (!openssl) {
+    console.error('[serve-dist] openssl not found: it makes the certificate for HTTPS. Install it, or put your own in certs/dev-server.key and certs/dev-server.crt.');
+    process.exit(1);
+  }
   fs.mkdirSync(CERT_DIR, { recursive: true });
   console.log('[serve-dist] no HTTPS cert found, generating a self-signed one in certs/ ...');
-  execFileSync('openssl', [
+  execFileSync(openssl, [
     'req', '-x509', '-newkey', 'rsa:2048',
     '-keyout', CERT_KEY,
     '-out', CERT_CRT,
