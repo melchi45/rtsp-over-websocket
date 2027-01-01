@@ -68,6 +68,10 @@ classDiagram
     RTSPOverWebSocket --> StreamPlayer : creates/controls
     RTSPOverWebSocket --> SunapiManager : creates
     RTSPOverWebSocket --> ReconnectPolicy : asks when to connect again
+    RTSPOverWebSocket --> Recorder : startRecording()
+    RTSPOverWebSocket --> EventRecorder : startEventRecording()
+    RTSPOverWebSocket --> PictureFeed : setPictureCallback()
+    MediaRouter --> CanvasMedia : canvas streams
     StreamManager --> StreamPlayer : creates/looks up (legacyHostInterface only)
     StreamPlayer --> RtspClient : creates
     StreamPlayer --> RtpClient : creates

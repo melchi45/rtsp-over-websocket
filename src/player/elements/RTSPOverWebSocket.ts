@@ -6,6 +6,10 @@ import { fromHex, toHex } from '../util/hex';
 import { drawOverPicture } from '../util/captureOverlay';
 import { shortcutFor, type ShortcutAction } from '../util/shortcuts';
 import { saveAs } from 'file-saver';
+import { Recorder, type RecordedFile, type RecordingOptions } from '../recording/recorder';
+import { EventRecorder, type EventRecordingOptions, type RecordingEvent } from '../recording/eventRecorder';
+import { PictureFeed, type PictureCallback, type PictureOptions } from '../recording/pictureFeed';
+import type { MediaData } from '../mediaSession/mediaData';
 import { DEFAULT_RECONNECT_MAX_DELAY_MS, ReconnectPolicy } from './ReconnectPolicy';
 import { formatBytes, formatBps } from '../util/formatBytes';
 import { getElementByAttributeValue } from '../util/getElementByAttributeValue';
@@ -1367,6 +1371,7 @@ export class RTSPOverWebSocket extends HTMLElement {
    * to call more than once for the same reason.
    */
   disconnectedCallback(): void {
+    this.setPictureCallback(null);
     try {
       this.fisheyeDewarpView?.destroy();
       this.fisheyeDewarpView = null;
@@ -3354,17 +3359,100 @@ export class RTSPOverWebSocket extends HTMLElement {
     this.pushAudioEncoderModeToRunningPlayers();
   }
 
-  /** REQ-PLY-153: called with everything that a `<video>` player shows, as MP4 samples, so that the host can record it without
-   *  encoding again. Stays set over `stop()` and `play()`; `null` ends it. Never called for a player that draws on a `<canvas>`. */
+  /** REQ-PLY-153, 165: called with everything that is shown, as MP4 samples, so that the host can record it without encoding again. Stays
+   *  set over `stop()` and `play()`; `null` ends it. In a `<canvas>` not for MJPEG and VP8, and only with AAC and Opus sound. */
   get mediaCallback(): MediaCallback | null {
     return this._mediaCallback;
   }
   set mediaCallback(callback: MediaCallback | null) {
+    this.listenToMedia(this._mediaCallback, callback);
     this._mediaCallback = callback;
-    this.info.mediaCallback = callback;
-    if (this.player !== null) {
-      this.player.mediaCallback = callback;
+  }
+
+  /** The host's `mediaCallback` and the recorders here; none of them notices the others. */
+  private readonly mediaListeners = new Set<MediaCallback>();
+  private lastInit: MediaData | null = null;
+  private readonly shareMedia = (media: MediaData): void => {
+    if (media.type === 'init') this.lastInit = media;
+    for (const listener of this.mediaListeners) {
+      try {
+        listener(media);
+      } catch (error) {
+        console.error('mediaCallback failed:', error); // must not stop the video or another listener
+      }
     }
+  };
+  private listenToMedia(before: MediaCallback | null, after: MediaCallback | null): void {
+    const wasOn = this.mediaListeners.size > 0;
+    if (before !== null) this.mediaListeners.delete(before);
+    if (after !== null) this.mediaListeners.add(after);
+    const isOn = this.mediaListeners.size > 0;
+    if (isOn && wasOn) {
+      // The player has told its init segment already, and does not for a further listener.
+      if (after !== null && after !== before && this.lastInit !== null) after(this.lastInit);
+      return;
+    }
+    this.lastInit = null;
+    this.info.mediaCallback = isOn ? this.shareMedia : null;
+    if (this.player !== null && this.player !== undefined) this.player.mediaCallback = this.info.mediaCallback;
+  }
+
+  private recorder: Recorder | null = null;
+  /** REQ-PLY-166: whether `startRecording()` is at work. */
+  get isRecording(): boolean {
+    return this.recorder !== null;
+  }
+  /** Seconds of video in the recording so far. */
+  get recordedSeconds(): number {
+    return this.recorder?.seconds ?? 0;
+  }
+  /** REQ-PLY-166: records what comes from the next key frame on, without encoding it again. Goes on over `stop()` and `play()`.
+   *  At `maxBytes` it takes no more and a `recordingfull` event comes; `stopRecording()` still gives the files. */
+  startRecording(options: RecordingOptions = {}): void {
+    if (this.recorder !== null) throw new DOMException('already recording', 'InvalidStateError');
+    this.recorder = new Recorder(options, () => this.dispatch('recordingfull', { seconds: this.recordedSeconds }));
+    this.listenToMedia(null, this.recorder.take);
+  }
+  /** REQ-PLY-166: the MP4 files: one, or more when the format changed or there was a long gap. None without a picture. */
+  stopRecording(): RecordedFile[] {
+    const recorder = this.recorder;
+    if (recorder === null) return [];
+    this.listenToMedia(recorder.take, null);
+    const files = recorder.finish();
+    this.recorder = null;
+    return files;
+  }
+
+  private eventRecorder: EventRecorder | null = null;
+  /** REQ-PLY-168: from now on, a `recorded` event with an MP4 file (`blob`, `seconds`, `startedAt`, `events`) for each ONVIF event. */
+  startEventRecording(options: EventRecordingOptions = {}): void {
+    if (this.eventRecorder !== null) throw new DOMException('already recording events', 'InvalidStateError');
+    this.eventRecorder = new EventRecorder(options, (file) => this.dispatch('recorded', { ...file }));
+    this.listenToMedia(null, this.eventRecorder.take);
+  }
+  /** Ends it; a file that is being made comes first. */
+  stopEventRecording(): void {
+    const recorder = this.eventRecorder;
+    if (recorder === null) return;
+    this.listenToMedia(recorder.take, null);
+    this.eventRecorder = null;
+    recorder.end();
+  }
+  /** REQ-PLY-168: as if an event happened now, for something that the page knows. */
+  triggerRecording(): void {
+    if (this.eventRecorder === null) throw new DOMException('call startEventRecording() first', 'InvalidStateError');
+    this.eventRecorder.note('manual', null, true);
+  }
+  private noteEvents<T extends { active: boolean }>(kind: RecordingEvent, events: T[], keyOf: (event: T) => string | null): void {
+    if (this.eventRecorder !== null) events.forEach((event) => this.eventRecorder!.note(kind, keyOf(event), event.active));
+  }
+
+  private pictureFeed: PictureFeed | null = null;
+  /** REQ-PLY-167: gives the shown picture to `callback`, e.g. for an analysis; `null` ends it. */
+  setPictureCallback(callback: PictureCallback | null, options: PictureOptions = {}): void {
+    const feed = callback === null ? null : new PictureFeed(this, callback, options);
+    this.pictureFeed?.stop();
+    this.pictureFeed = feed;
   }
 
   /** Live-refresh, same shape as `pushDebugConfigToRunningPlayers()` above --
@@ -5955,6 +6043,7 @@ export class RTSPOverWebSocket extends HTMLElement {
    *  any real device so far, and there's nothing sensible to do with it --
    *  unlike clearing, "activate every window" isn't a reasonable guess). */
   private mergeMotionDetectionEvents(events: OnvifMotionDetectionEvent[]): void {
+    this.noteEvents('motion', events, ({ windowIndex }) => (windowIndex === undefined ? null : String(windowIndex)));
     if (events.length === 0) return;
     if (this.onvifActiveMotionDetectionWindows === undefined || this.onvifActiveMotionDetectionWindows === null) {
       this.onvifActiveMotionDetectionWindows = new Map();
@@ -5987,6 +6076,7 @@ export class RTSPOverWebSocket extends HTMLElement {
    *  own doc comment). No-ops when `events` is empty, same reasoning as
    *  every other `merge*()` method's own early return. */
   private mergeFireDetectionEvents(events: OnvifEarlyFireDetectionEvent[]): void {
+    this.noteEvents('fire', events, ({ ruleName }) => ruleName);
     if (events.length === 0) return;
     if (this.onvifActiveFireDetectionRuleNames === undefined || this.onvifActiveFireDetectionRuleNames === null) {
       this.onvifActiveFireDetectionRuleNames = new Map();
@@ -6007,6 +6097,7 @@ export class RTSPOverWebSocket extends HTMLElement {
    *  `mergeFireDetectionEvents()`. No-ops when `events` is empty, same
    *  reasoning as every other `merge*()` method's own early return. */
   private mergeDigitalInputEvents(events: OnvifDigitalInputEvent[]): void {
+    this.noteEvents('digitalInput', events, ({ alarmInId }) => alarmInId);
     if (events.length === 0) return;
     if (this.onvifActiveDigitalInputIds === undefined || this.onvifActiveDigitalInputIds === null) {
       this.onvifActiveDigitalInputIds = new Map();
@@ -6028,6 +6119,7 @@ export class RTSPOverWebSocket extends HTMLElement {
    *  doesn't need to know about that event's own non-standard `"active"`/
    *  `"inactive"` wire convention. */
   private mergeRelayEvents(events: OnvifRelayEvent[]): void {
+    this.noteEvents('relay', events, ({ relayToken }) => relayToken);
     if (events.length === 0) return;
     if (this.onvifActiveRelayTokens === undefined || this.onvifActiveRelayTokens === null) {
       this.onvifActiveRelayTokens = new Map();
@@ -6048,6 +6140,7 @@ export class RTSPOverWebSocket extends HTMLElement {
    *  by the user) -- same shape as `mergeDigitalInputEvents()`/
    *  `mergeRelayEvents()` above. */
   private mergeAudioDetectionEvents(events: OnvifAudioDetectionEvent[]): void {
+    this.noteEvents('audio', events, ({ audioSourceToken }) => audioSourceToken ?? '');
     if (events.length === 0) return;
     if (this.onvifActiveAudioDetectionTokens === undefined || this.onvifActiveAudioDetectionTokens === null) {
       this.onvifActiveAudioDetectionTokens = new Map();
@@ -6074,6 +6167,7 @@ export class RTSPOverWebSocket extends HTMLElement {
    *  `events` is empty, same reasoning as the other `merge*()` methods' own
    *  early return. */
   private mergeTemperatureAlarmEvents(events: OnvifTemperatureAlarmEvent[]): void {
+    this.noteEvents('temperature', events.map((event) => ({ ...event, active: event.alarmActive })), ({ areaName }) => areaName);
     if (events.length === 0) return;
     if (this.onvifTemperatureAlarmStatesByAreaName === undefined || this.onvifTemperatureAlarmStatesByAreaName === null) {
       this.onvifTemperatureAlarmStatesByAreaName = new Map();

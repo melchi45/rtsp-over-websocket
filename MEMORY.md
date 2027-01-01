@@ -8034,3 +8034,13 @@ reproduced and fixed with the test pattern. AV1 takes the same way but was not p
 Both renderers still make the plain picture. The element asks for it without a file name, so that it comes back as a blob, and draws the overlay's
 HTML over it. The SVG with the HTML must be a `data:` address: with a `blob:` one Chrome makes the canvas unreadable. Safari may refuse both; the
 plain picture is given then.
+
+## Recording in the player (REQ-PLY-165 to 168, 2027-01-01)
+
+The MP4 writer is a copy of wisenet-camera-discovery's, which records to a disk through its native host and keeps its own. Fix a bug in both.
+
+`CanvasMedia` does not use VideoTagPlayer's clocks: those sum up durations and need corrections (REQ-PLY-155). The decode time of a sample is the
+latest presentation time so far, and at least 0.1 ms after the one before; B-frames get a negative offset. So nothing can drift.
+
+The player tells its init segment when `mediaCallback` is set. With a listener there already, the element repeats the one it kept, to the new
+listener only: for the other one it would mean a new format, and a new file.

@@ -9,6 +9,7 @@ test cases.*
 
 | Date | Change |
 | --- | --- |
+| 2027-01-01 | Added REQ-PLY-165 to REQ-PLY-168: `mediaCallback` in a canvas, MP4 recording, pictures for an analysis, recording around events. REQ-PLY-153 changed with it. |
 | 2027-01-01 | Added REQ-PLY-160 to REQ-PLY-164: old event boxes, the speaker, Picture-in-Picture, shortcuts, capture with the overlay. |
 | 2027-01-01 | Added REQ-PLY-158 (`type` and `codec` for VP8, VP9 and AV1) and REQ-PLY-159 (key frames of VP9 and AV1 segments). |
 | 2027-01-01 | Added REQ-PLY-157 (connecting again after a lost stream), REQ-SRV-017 (test pattern source) and REQ-SRV-064 (`RTSP_WS_HOST`). |
@@ -157,7 +158,7 @@ events (`changehostname`, `changechannel`, `changeprofile`, `changeprofilenumber
 `changeusername`, `changepassword`, `changeport`, `changeprotocol`, `changetimezone`, `changebestshotfilter`,
 `changeclient`, `changefullscreen`, `changemute`, `changevolume`, `changeplayermode`, `changesunapiclient`,
 `changebestshot`, `changespeed`, `changefisheyedewarp`). It also dispatches `sunapiclient`, `generatertspurl`, `rtsp`,
-`playerstatechange`, `earlyfiredetectionshow`, `motiondetectionshow`, `reconnecting` and `reconnectfailed`: 39 event names in total.
+`playerstatechange`, `earlyfiredetectionshow`, `motiondetectionshow`, `reconnecting`, `reconnectfailed`, `recorded` and `recordingfull`: 41 event names in total.
 
 - **REQ-PLY-070**: `addEventListener(type, listener)` / `removeEventListener(type, listener)` MUST support the
   standard DOM listener contract for all of the above event types.
@@ -696,6 +697,17 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `util/fullscreen.ts`. **Behavior change for hosts:** a host that answers `changefullscreen` by writing
   `fullscreen = !fullscreen` (wisenet-camera-discovery's FR-11.1, kept from its legacy page) now exits
   fullscreen right after entering it, because the setter acts; such a host must drop that echo.
+- **REQ-PLY-168** *(added 2027-01-01)*: After `startEventRecording({ before, after, events, audio, maxBytes })` the element MUST dispatch `recorded` with
+  one MP4 file for each ONVIF event (motion, fire, temperature alarm, digital input, relay, audio) or `triggerRecording()`: from `before` s (default 5)
+  earlier, back to a key frame, until `after` s (default 10) after it has ended. Events that overlap share a file, named in `events`. A state that
+  the camera never ends counts for 5 minutes. At most 64 MiB are kept from before an event.
+- **REQ-PLY-167** *(added 2027-01-01)*: `setPictureCallback(callback, { fps, width })` MUST give the shown picture as an `ImageBitmap`, at most `fps`
+  times per second (default 5), in both renderers. One at a time: while the callback's promise is pending no other comes. The bitmap is closed after it.
+- **REQ-PLY-166** *(added 2027-01-01)*: `startRecording({ audio, maxBytes })` and `stopRecording()` MUST make ordinary MP4 files (one `mdat`, `moov` at the
+  end) of what is shown, without encoding again, from the next key frame on. `stopRecording()` returns them: one, or more when the format changed or
+  more than 5 s are missing. At `maxBytes` (default 1 GiB) `recordingfull` comes. The page's own `mediaCallback` MUST NOT notice a recording.
+- **REQ-PLY-165** *(added 2027-01-01)*: `mediaCallback` MUST also work for a `<canvas>` player, for H.264, H.265, VP9 and AV1 with AAC or Opus
+  sound. MJPEG and VP8 have no MP4 form here, and G.711/G.726 sound is left out (only the `<video>` player encodes it). The init segment comes with the next key frame.
 - **REQ-PLY-164** *(added 2027-01-01)*: `capture(filename, { overlay: true })` MUST put the event boxes and labels that are shown into the picture,
   at their place and in the size of the video. If that fails, the picture comes without them; `overlay` in the `capture` event says which.
 - **REQ-PLY-163** *(added 2027-01-01)*: With the attribute or property `shortcuts` (off by default), and only while the player has the focus: Space or
@@ -736,8 +748,8 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `<video>` tag player gives to its `SourceBuffer`: the init segment (`{ type: 'init', data }`), and every video and audio sample
   with its decode time, duration, composition offset and whether it is a key frame. A host can so record the stream without encoding it again.
   It MUST stay set over `stop()`/`play()`, get the init segment at once when there is one already, get samples whose segment the
-  player drops because its queue is full, and MUST NOT disturb the video when it throws. It is never called for a `<canvas>`
-  player or for backup. Without it nothing changes.
+  player drops because its queue is full, and MUST NOT disturb the video when it throws. For a `<canvas>`
+  player see REQ-PLY-165. It is never called for backup. Without it nothing changes.
 - **REQ-PLY-152** *(added 2026-12-30)*: Real bug fix: in `<video>` tag mode, an H.264 SPS that has no
   `bitstream_restriction` and allows at most one reference frame MUST be given to the browser with
   `max_num_reorder_frames = 0`, in the init segment and inside the frames. Without it the decoder holds back as many

@@ -18,7 +18,8 @@ import { G711AudioDecoder, type G711Mime } from '../../../listen/decoder/G711Aud
 import { G726xAudioDecoder } from '../../../listen/decoder/G726xAudioDecoder';
 import { defaultRealMseCodecString } from '../../../util/codecString';
 import { parseAvcConfigurationRecord, buildAvc1CodecString, type AvcConfigurationRecord } from '../../../util/avcConfigParser';
-import { declareNoReorder, declareNoReorderInSample } from '../../../util/h264NoReorder';
+import { mp4VideoTrack, startCodesToLengths } from '../../../recording/mp4Track';
+import { declareNoReorderInSample } from '../../../util/h264NoReorder';
 import type { MediaStreamVideoTrackGenerator } from '../../../types/mediaStreamTrackGenerator';
 
 /** See `RTSPOverWebSocket.ts`'s `audioencodermode` attribute/property and
@@ -94,7 +95,6 @@ const DECODE_CLOCK_TOLERANCE = 1000; // 100 ms
 const DECODE_CLOCK_MAX_ERROR = 600000; // 60 s; beyond it the camera's clock jumped
 const MAX_REORDERING = 20000; // 2 s; a picture that is further back is not a reordered one
 const MAX_CUE_COUNT = 100;
-const PREFIX_SIZE = 4;
 // Roughly a 2s GOP at a common ~30fps MJPEG source -- MJPEG itself has no
 // GOP concept (every source frame is already a complete JPEG "I-frame"), so
 // this is purely for the *encoded H264* stream's own seekability/error-
@@ -248,7 +248,6 @@ export class VideoTagPlayer extends VideoPlayer {
 
   private bufferedFrameCount = 4;
   private playbackFlag = false;
-  private prefixSize = PREFIX_SIZE;
   // NOTE: legacy also declares preAudioFrameData/bAudioUnstableTimestamp/
   // _audioTimestampIntervalQueue as the audio-side counterparts of the
   // fields below them, all exclusively consumed by getAudioFrameDuration()
@@ -1697,19 +1696,12 @@ export class VideoTagPlayer extends VideoPlayer {
     }
   }
 
-  private setNalLength(index: number, size: number, array: Uint8Array): void {
-    array[index + 0] = (size & 0xff000000) >> 24;
-    array[index + 1] = (size & 0xff0000) >> 16;
-    array[index + 2] = (size & 0xff00) >> 8;
-    array[index + 3] = size & 0xff;
-  }
-
   private createSampleFrameData(frameData: Uint8Array, codecType: string, isEncoderSourced: boolean): Uint8Array {
     // VP8/VP9/AV1 have no Annex-B start-code/NAL-length layer at all — their
     // ISOBMFF sample data is the raw coded bitstream as-is (per the WebM VP
     // Codec and AV1 Codec ISOBMFF bindings). The NAL-length rewrite below is
     // H264/H265-specific; running it unconditionally would corrupt these
-    // codecs' first 4 bytes (it always calls setNalLength at least once,
+    // codecs' first 4 bytes (it always writes at least one length,
     // even when no 0x00000001 start code was ever found, since
     // `nalUnitIndex` starts at 0 rather than being left unset).
     //
@@ -1724,23 +1716,7 @@ export class VideoTagPlayer extends VideoPlayer {
       return new Uint8Array(frameData);
     }
 
-    const length = frameData.byteLength;
-    let nalUnitIndex = 0;
-    let i = 0;
-
-    while (i + 4 < length) {
-      if (frameData[i + 0] === 0x00 && frameData[i + 1] === 0x00 && frameData[i + 2] === 0x00 && frameData[i + 3] === 0x01) {
-        if (i > 0) {
-          this.setNalLength(nalUnitIndex, i - nalUnitIndex - this.prefixSize, frameData);
-        }
-        nalUnitIndex = i;
-        i += this.prefixSize;
-      } else {
-        i += 1;
-      }
-    }
-
-    this.setNalLength(nalUnitIndex, length - nalUnitIndex - this.prefixSize, frameData);
+    startCodesToLengths(frameData);
 
     // The SPS repeated inside the frames overrides the one of the init segment (setVideoInfo()), so both
     // have to say the same.
@@ -3837,46 +3813,7 @@ export class VideoTagPlayer extends VideoPlayer {
       }
     }
 
-    const videoInfoBox: Mp4VideoTrackInfo = {
-      id: 1,
-      width: targetWidth,
-      height: targetHeight,
-      type: 'video',
-      codecType
-    };
-
-    if (codecType === 'H264') {
-      videoInfoBox.sps = [videoinfo.spsPayload && declareNoReorder(videoinfo.spsPayload)];
-      videoInfoBox.pps = [videoinfo.ppsPayload];
-      videoInfoBox.profileIdc = videoinfo.profileIdc as number;
-      videoInfoBox.profileCompatibility = 0;
-      videoInfoBox.levelIdc = videoinfo.levelIdc as number;
-    } else if (codecType === 'H265') {
-      videoInfoBox.sps = [videoinfo.spsPayload];
-      videoInfoBox.pps = [videoinfo.ppsPayload];
-      videoInfoBox.profileTierLevel = videoinfo.profileTierLevel;
-      videoInfoBox.vps = [videoinfo.vpsPayload as Uint8Array | undefined];
-    } else if (codecType === 'VP9') {
-      videoInfoBox.profile = videoinfo.profile;
-      videoInfoBox.bitDepth = videoinfo.bitDepth;
-      videoInfoBox.colorSpace = videoinfo.colorSpace;
-      videoInfoBox.colorRange = videoinfo.colorRange;
-      videoInfoBox.subsamplingX = videoinfo.subsamplingX;
-      videoInfoBox.subsamplingY = videoinfo.subsamplingY;
-    } else if (codecType === 'AV1') {
-      videoInfoBox.profile = videoinfo.profile;
-      videoInfoBox.seqLevelIdx0 = videoinfo.seqLevelIdx0;
-      videoInfoBox.seqTier0 = videoinfo.seqTier0;
-      videoInfoBox.highBitdepth = videoinfo.highBitdepth;
-      videoInfoBox.twelveBit = videoinfo.twelveBit;
-      videoInfoBox.monoChrome = videoinfo.monoChrome;
-      videoInfoBox.chromaSubsamplingX = videoinfo.chromaSubsamplingX;
-      videoInfoBox.chromaSubsamplingY = videoinfo.chromaSubsamplingY;
-      videoInfoBox.chromaSamplePosition = videoinfo.chromaSamplePosition;
-      videoInfoBox.configObu = videoinfo.configObu;
-    }
-
-    this.videoInfoBox = videoInfoBox;
+    this.videoInfoBox = mp4VideoTrack(codecType, videoinfo, targetWidth, targetHeight);
   }
 
   ControlVolume(vol: number | 'on' | 'off' | 'unmute' | 'mute'): void {

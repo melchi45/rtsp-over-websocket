@@ -7,6 +7,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
@@ -118,6 +119,21 @@ async function showsInCanvas(page, what) {
   console.log(`ok - ${what}`);
 }
 
+function checkFile({ data, seconds }, codec, what) {
+  const file = path.join(os.tmpdir(), 'rtsp-over-websocket-e2e.mp4');
+  fs.writeFileSync(file, Uint8Array.from(data));
+  const probe = spawnSync('ffprobe', ['-v', 'error', '-count_frames', '-show_entries', 'stream=codec_name,nb_read_frames:format=duration', '-of', 'json', file], { encoding: 'utf8' });
+  const { streams, format } = JSON.parse(probe.stdout);
+  const decoded = spawnSync('ffmpeg', ['-v', 'error', '-i', file, '-f', 'null', '-'], { encoding: 'utf8' });
+  const report = JSON.stringify({ streams, format, seconds, errors: probe.stderr + decoded.stderr });
+  assert.deepEqual(streams.map((stream) => stream.codec_name), [codec, 'aac'], report);
+  assert.equal(probe.stderr + decoded.stderr, '', report);
+  assert.ok(seconds > 3, report);
+  assert.ok(Math.abs(Number(format.duration) - seconds) < 0.5, report);
+  assert.ok(Math.abs(streams[0].nb_read_frames / seconds - 30) < 3, report);
+  console.log(`ok - ${what} (${seconds.toFixed(1)} s, ${streams[0].nb_read_frames} pictures)`);
+}
+
 const seen = (page, type) => page.evaluate((type) => window.seen.filter((event) => event.type === type), type);
 
 let browser = null;
@@ -208,6 +224,71 @@ try {
   await page.evaluate(() => document.querySelector('#p').stop());
   await play(page, 1);
   await plays(page, 'plays in a video again');
+
+  // Recording. ffmpeg reads the files: no error, the right length, and every picture.
+  await startSession('H265', 4);
+  for (const [channel, type, codec] of [[1, 'video', 'h264'], [1, 'canvas', 'h264'], [5, 'canvas', 'hevc'], [3, 'canvas', 'vp9']]) {
+    await page.evaluate(() => document.querySelector('#p').stop());
+    await play(page, channel, type);
+    if (type === 'video') await plays(page, 'plays for a recording');
+    else await showsInCanvas(page, `${codec} plays in a canvas for a recording`);
+    const files = await page.evaluate(async () => {
+      const el = document.querySelector('#p');
+      const inits = [];
+      el.mediaCallback = (media) => media.type === 'init' && inits.push(media.data.length); // the page's own must not notice the recorder
+
+      el.startRecording();
+      await new Promise((resolve) => setTimeout(resolve, 6000));
+      const files = el.stopRecording();
+      if (inits.length !== 1) throw new Error(`init segments: ${inits.length}`);
+      el.mediaCallback = null;
+      return Promise.all(files.map(async ({ blob, seconds }) => ({ seconds, data: Array.from(new Uint8Array(await blob.arrayBuffer())) })));
+    });
+    assert.equal(files.length, 1);
+    checkFile(files[0], codec, `recording of ${codec} in a ${type}`);
+  }
+
+  await page.evaluate(() => {
+    const el = document.querySelector('#p');
+    window.recorded = null;
+    el.addEventListener('recorded', async ({ detail }) => {
+      window.recorded = { seconds: detail.seconds, events: detail.events, data: Array.from(new Uint8Array(await detail.blob.arrayBuffer())) };
+    });
+    el.startEventRecording({ before: 2, after: 2 });
+  });
+  await sleep(6000);
+  await page.evaluate(() => document.querySelector('#p').triggerRecording());
+  const recorded = await until('the recorded event', () => page.evaluate(() => window.recorded), 15000);
+  assert.deepEqual(recorded.events, ['manual']);
+  assert.ok(recorded.seconds > 3.5 && recorded.seconds < 8, `${recorded.seconds} s`);
+  checkFile(recorded, 'vp9', 'recording around an event');
+  await page.evaluate(() => document.querySelector('#p').stopEventRecording());
+
+  for (const type of ['canvas', 'video']) {
+    if (type === 'video') {
+      await page.evaluate(() => document.querySelector('#p').stop());
+      await play(page, 1);
+      await plays(page, 'plays for an analysis');
+    }
+    const seenPictures = await page.evaluate(async () => {
+      const el = document.querySelector('#p');
+      const pictures = [];
+      const canvas = new OffscreenCanvas(64, 36), context = canvas.getContext('2d', { willReadFrequently: true });
+      el.setPictureCallback(({ bitmap, width, height }) => {
+        context.drawImage(bitmap, 0, 0, 64, 36);
+        pictures.push({ width, height, colors: new Set(new Uint32Array(context.getImageData(0, 0, 64, 36).data.buffer)).size });
+      }, { fps: 5, width: 320 });
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      el.setPictureCallback(null);
+      const count = pictures.length;
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      return { pictures, count, after: pictures.length };
+    });
+    assert.ok(seenPictures.count >= 10 && seenPictures.count <= 19, `${seenPictures.count} pictures in 3 s`);
+    assert.ok(seenPictures.after <= seenPictures.count + 1);
+    for (const picture of seenPictures.pictures) assert.ok(picture.width === 320 && picture.height === 180 && picture.colors > 50, JSON.stringify(picture));
+    console.log(`ok - pictures for an analysis, ${type}`);
+  }
 
   await stopServer();
   const attempts = await until('four reconnect attempts', async () => { const list = await seen(page, 'reconnecting'); return list.length >= 4 && list; });

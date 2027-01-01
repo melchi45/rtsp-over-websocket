@@ -11,6 +11,7 @@ entry this document supersedes as the canonical list.*
 
 | Date | Change |
 | --- | --- |
+| 2027-01-01 | Stage 3 done (M-17 to M-20) |
 | 2027-01-01 | Stage 2 done (M-12 to M-16) |
 | 2027-01-01 | M-1 and the `type` item of stage 2 done |
 | 2027-01-01 | Added "Stages": M-6 to M-36, new features in six stages. Stage 1 is done |
@@ -88,10 +89,10 @@ M-1 belongs here.
 
 | ID | Area | Milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
-| M-17 | Player | `mediaCallback` in canvas mode | Planned | Works only with `VideoTagPlayer`. |
-| M-18 | Player | Record to an MP4 file | Planned | On top of `mediaCallback`. |
-| M-19 | Player | Give the shown picture N times per second | Planned | For analysis. |
-| M-20 | Player | Record by itself around an event | Planned | After the MP4 recording. |
+| M-17 | Player | `mediaCallback` in canvas mode | Done | REQ-PLY-165. Not MJPEG and VP8; only AAC and Opus sound. |
+| M-18 | Player | Record to an MP4 file | Done | REQ-PLY-166. The MP4 writer comes from `wisenet-camera-discovery`. |
+| M-19 | Player | Give the shown picture N times per second | Done | REQ-PLY-167. |
+| M-20 | Player | Record by itself around an event | Done | REQ-PLY-168. Not tried with a real camera event yet. |
 
 ### Stage 4 — performance
 

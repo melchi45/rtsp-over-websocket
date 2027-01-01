@@ -74,6 +74,7 @@
 | 2027-01-01 | Event count corrected: the element dispatches 37 event names, of which the React wrapper covers 34. Fixed diagrams that did not render. |
 | 2027-01-01 | Added `ReconnectPolicy` (REQ-PLY-157); 39 events, 36 of them in the React wrapper |
 | 2027-01-01 | Added `setAudioOutput()`/`audioOutput`, `requestPictureInPicture()`/`exitPictureInPicture()`/`pictureInPicture`, `shortcuts` (`util/shortcuts.ts`), `capture(filename, { overlay })` and `onvifFrameTimeout` (REQ-PLY-160 to 164) |
+| 2027-01-01 | Added "Recording": `startRecording()`, `startEventRecording()`, `setPictureCallback()` (REQ-PLY-165 to 168); 41 events |
 
 ---
 
@@ -1151,6 +1152,29 @@ sequenceDiagram
 *How to read it:* time runs from top to bottom. The connection breaks, the element closes what is left of it, asks the policy how long to
 wait, tells your page, waits, and connects again. If the policy answers that no attempt is left, your page gets `reconnectfailed` instead.
 
+## Recording (`src/player/recording/`)
+
+| File | What it does |
+| --- | --- |
+| `canvasMedia.ts` | Makes MP4 samples of a stream that is drawn on a canvas (REQ-PLY-165) |
+| `samples.ts`, `mp4Writer.ts` | The MP4 file itself; from `wisenet-camera-discovery`, which has its own copy |
+| `recorder.ts` | `startRecording()`: which file a sample goes into, kept in memory (REQ-PLY-166) |
+| `eventRecorder.ts` | `startEventRecording()`: keeps the last seconds and decides when a file begins and ends (REQ-PLY-168) |
+| `pictureFeed.ts` | `setPictureCallback()` (REQ-PLY-167) |
+| `mp4Track.ts` | The video track of an init segment, shared with `VideoTagPlayer` |
+
+```mermaid
+flowchart LR
+    V["VideoTagPlayer<br/>(video)"] --> S["shareMedia()<br/>in the element"]
+    C["CanvasMedia<br/>(canvas)"] --> S
+    S --> H["mediaCallback<br/>of your page"]
+    S --> R["Recorder"] --> F["MP4 files"]
+    S --> E["EventRecorder"] --> G["event recorded"]
+    O["ONVIF events"] --> E
+```
+
+*How to read it:* the same samples come from either renderer and are handed to everyone who wants them. None of the three notices the others.
+
 ## `elements/RTSPOverWebSocketTypes.ts` and `elements/panelStyles.ts` (support files)
 
 Not documented as classes — both are pure data/constant modules, not covered by this doc's
@@ -1539,7 +1563,7 @@ event-forwarding contract between `Player.tsx` and its consumers, at the user's 
   shared `RTSPOverWebSocketEventBase { channelId?, elementId? }` (the two fields `dispatch()` itself
   always adds when available).
 - `RTSPOverWebSocketEventListeners` — one optional callback per event `RTSPOverWebSocket.ts` can
-  dispatch, **36 in total**. The element dispatches 39 event names; `changefisheyedewarp`,
+  dispatch, **36 in total**. The element dispatches 41 event names; `changefisheyedewarp`,
   `earlyfiredetectionshow` and `motiondetectionshow` were added later and have no `onXxx` here, so a
   React page must use `addEventListener()` for them. The 34 ( `onError`, `onMeta`, `onResize`, `onStateChange`, `onTimestamp`,
   `onCapture`, `onStatistics`, `onBackupStateChange`, `onPlayerModeChanged`, `onInstantPlayback`,
