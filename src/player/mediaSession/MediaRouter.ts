@@ -1073,7 +1073,7 @@ export class MediaRouter {
         backupData = self.factories.cloneArray(streamData.frameData);
       }
 
-      if (self.tagMode === 'canvas' && self._mediaCallback !== null && !self.isBackup) self.canvasMedia.onAudio(streamData, audioInfo);
+      if (self.tagMode === 'canvas' && !self.isBackup) self.canvasMedia.onAudio(streamData, audioInfo);
 
       if (self.player && self.player.onAudioData) {
         self.player.onAudioData(playMode, streamData, audioInfo);

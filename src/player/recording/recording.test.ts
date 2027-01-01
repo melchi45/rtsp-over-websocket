@@ -65,6 +65,16 @@ describe('REQ-PLY-165: samples of a canvas stream', () => {
     expect([...stream.frameData.slice(0, 4)]).toEqual(start);
   });
 
+  it('has one init segment when the sound was there before the callback', () => {
+    const media = new CanvasMedia();
+    media.onAudio({ codecType: 'AAC', frameData: new Uint8Array(3), timeStamp: {} }, { sampleRate: 48000, channelCount: 2, samplingFrequencyIndex: 3 });
+    const kinds: string[] = [];
+    media.setCallback(({ type }) => kinds.push(type));
+    media.onVideo(frame(0), keyInfo);
+    media.onAudio({ codecType: 'AAC', frameData: new Uint8Array(3), timeStamp: {} }, { sampleRate: 48000, channelCount: 2, samplingFrequencyIndex: 3 });
+    expect(kinds).toEqual(['init', 'audio']);
+  });
+
   it('writes the length of each NAL unit', () => {
     const data = Uint8Array.from([...start, 9, 8, ...start, 7, 6, 5]);
     startCodesToLengths(data);

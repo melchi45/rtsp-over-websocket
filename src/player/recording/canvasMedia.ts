@@ -19,7 +19,7 @@ const areEqual = (a: Uint8Array | null, b: Uint8Array): boolean => a !== null &&
 
 /**
  * REQ-PLY-165: `mediaCallback` for a stream that is drawn on a `<canvas>`. Nobody else makes MP4 samples of it: the frames go to the decoder
- * as they come. H.264, H.265, VP9 and AV1, with AAC or Opus sound. Does nothing without a callback.
+ * as they come. H.264, H.265, VP9 and AV1, with AAC or Opus sound. Without a callback it only remembers the audio format.
  */
 export class CanvasMedia {
   private callback: MediaCallback | null = null;
@@ -77,7 +77,7 @@ export class CanvasMedia {
   }
 
   onAudio({ codecType, frameData }: AudioStreamData, info: AudioInfo): void {
-    if (this.callback === null || (codecType !== 'AAC' && codecType !== 'OPUS')) return;
+    if (codecType !== 'AAC' && codecType !== 'OPUS') return;
     const isAac = codecType === 'AAC';
     const rate = info.sampleRate ?? (isAac ? 16000 : 48000);
     const duration = Math.round(((isAac ? AAC_SAMPLES : OPUS_SAMPLES) / rate) * TIME_SCALE);
@@ -86,10 +86,10 @@ export class CanvasMedia {
       samplingfrequencyindex: isAac ? info.samplingFrequencyIndex ?? 8 : 0, samplingDuration: duration, interleavedId: 0
     };
     if (this.audio === null || this.audio.codecType !== codecType || this.audio.channelcount !== audio.channelcount || this.audio.samplingfrequencyindex !== audio.samplingfrequencyindex) {
-      this.audio = audio;
-      if (this.video !== null) this.tellInit();
+      this.audio = audio; // also without a callback: a recording that begins later has one init segment then
+      if (this.callback !== null && this.video !== null) this.tellInit();
     }
-    if (this.init === null || this.base === null) return;
+    if (this.callback === null || this.init === null || this.base === null) return;
     // By the time it came: the camera's two clocks need not agree (REQ-PLY-151). Then one after the other.
     if (this.audioTime === null || Math.abs(this.audioTime - this.latest) > TIME_SCALE / 2) this.audioTime = this.latest;
     this.tell({ type: 'audio', timescale: TIME_SCALE, decodeTime: this.audioTime, samples: [{ data: frameData.slice(), duration, compositionTimeOffset: 0, isKeyFrame: true }] });
