@@ -9,6 +9,7 @@ test cases.*
 
 | Date | Change |
 | --- | --- |
+| 2027-01-01 | Added REQ-PLY-174: a live `<video>` with sound could stand still for some seconds at the start. |
 | 2027-01-01 | Added REQ-PLY-169 to REQ-PLY-173: the browser's decoder in a canvas, target latency, closing what is not seen, profile by size, iPhone. |
 | 2027-01-01 | Added REQ-PLY-165 to REQ-PLY-168: `mediaCallback` in a canvas, MP4 recording, pictures for an analysis, recording around events. REQ-PLY-153 changed with it. |
 | 2027-01-01 | Added REQ-PLY-160 to REQ-PLY-164: old event boxes, the speaker, Picture-in-Picture, shortcuts, capture with the overlay. |
@@ -698,6 +699,10 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `util/fullscreen.ts`. **Behavior change for hosts:** a host that answers `changefullscreen` by writing
   `fullscreen = !fullscreen` (wisenet-camera-discovery's FR-11.1, kept from its legacy page) now exits
   fullscreen right after entering it, because the setter acts; such a host must drop that echo.
+- **REQ-PLY-174** *(added 2027-01-01)*: Real bug fix. The audio format of AAC and Opus is known only with the first sound, a moment after the first
+  picture, and needs another init segment. The player threw away all waiting segments then, often with the first key frame, and after an init segment
+  a browser shows nothing until the next key frame. Live, the first segments MUST wait for the audio format, 300 ms at most and only when the SDP
+  says that there is such sound, and waiting video segments MUST be kept.
 - **REQ-PLY-173** *(added 2027-01-01)*: Where there is no `MediaSource` but a `ManagedMediaSource` (iPhone, Safari 17.1), the player MUST use that, with
   `disableRemotePlayback` and `playsInline` set on the `<video>`.
 - **REQ-PLY-172** *(added 2027-01-01)*: `setAutoProfile({ small, large, width })` MUST play the profile `small` while the element is narrower than `width`

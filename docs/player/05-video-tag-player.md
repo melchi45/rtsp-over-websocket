@@ -69,6 +69,7 @@ that file's Context note for why.*
 | 2027-01-01 | `createVideoSegment()` and `createSegment()` set `hasKeyFrameFlags` for VP9 and AV1: VP9 with sound failed with `PIPELINE_ERROR_DECODE` after the second init segment (REQ-PLY-159) |
 | 2027-01-01 | The video track box and the NAL lengths are made by `recording/mp4Track.ts`, shared with `CanvasMedia`; `setNalLength()` and `prefixSize` are gone |
 | 2027-01-01 | `setTargetLatency()` and `approachTargetLatency()` (REQ-PLY-170); `ManagedMediaSource` through `util/mediaSourceClass.ts` (REQ-PLY-173) |
+| 2027-01-01 | `waitForAudioFormat()`: the first live segments wait up to 300 ms for the audio format; `setAudioInfo()` keeps waiting video segments (REQ-PLY-174) |
 
 ---
 

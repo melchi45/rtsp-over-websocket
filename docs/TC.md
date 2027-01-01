@@ -237,6 +237,7 @@ Legend: **Auto** = covered by an existing automated test · **Manual** = exercis
 | TC-PLY-169 | REQ-PLY-169 | `NativeVideoDecoder.test.ts`; `npm run test:e2e`: 30 pictures per second with both decoders, and the way from one to the other (Chrome without H.265). Manual: a graphics card; a camera with H.265 |
 | TC-PLY-170 | REQ-PLY-170 | `npm run test:e2e`: 1.5 s, then 0.5 s, within 0.3 s |
 | TC-PLY-171, 172 | REQ-PLY-171, 172 | `visibility.test.ts`; `npm run test:e2e`. Manual: a camera with two profiles |
+| TC-PLY-174 | REQ-PLY-174 | `VideoTagPlayer.audioFormat.test.ts`. By hand: 65 starts in a row with the processor busy; before, 2 of 13 stood still for 1.5 to 2 s |
 | TC-PLY-173 | REQ-PLY-173 | `npm run test:e2e` in a Chrome whose `MediaSource` is renamed. Manual: an iPhone |
 | TC-PLY-165, 166, 168 | REQ-PLY-165, 166, 168 | `recording/recording.test.ts`: sample times, B-frames, a clock that is set, files, gaps, limits, events. `npm run test:e2e`: ffmpeg reads recordings of H.264 (video and canvas), H.265 and VP9 without an error, with every picture. Manual: a real ONVIF event; AV1 |
 | TC-PLY-167 | REQ-PLY-167 | `npm run test:e2e`: rate, size and content, in both renderers |

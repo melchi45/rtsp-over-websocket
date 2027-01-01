@@ -381,6 +381,7 @@ export class CanvasTagPlayer extends VideoPlayer {
     if (this.renderer !== null) {
       if (streamData.codecType === 'MJPEG') {
         const mjpegDraw = (): void => {
+          if (this.canvasElement === null || this.canvasElement === undefined) return; // closed in the meantime
           this.currentFrameCount++;
           (this.renderer as CanvasRenderer).draw(streamData.frameData, videoInfo, () => (this.timeStampCallback as (t: unknown) => void)(streamData.timeStamp));
           this.resizeCheck(videoInfo.width as number, videoInfo.height as number);

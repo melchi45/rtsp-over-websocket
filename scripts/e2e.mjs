@@ -95,7 +95,8 @@ const play = (page, channel, type = 'video', properties = {}) => page.evaluate((
 async function plays(page, what) {
   const look = () => page.evaluate(() => {
     const video = document.querySelector('#p video');
-    return video && { time: video.currentTime, width: video.videoWidth, frames: video.getVideoPlaybackQuality().totalVideoFrames };
+    return video && { time: video.currentTime, width: video.videoWidth, frames: video.getVideoPlaybackQuality().totalVideoFrames,
+      buffered: Array.from({ length: video.buffered.length }, (_, i) => [video.buffered.start(i), video.buffered.end(i)]), page: document.visibilityState };
   });
   try {
     const first = await until(`${what}: a picture`, async () => { const now = await look(); return now?.width > 0 && now.frames > 0 && now; });

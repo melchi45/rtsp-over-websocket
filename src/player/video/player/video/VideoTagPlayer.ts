@@ -84,6 +84,8 @@ const TIME_SCALE = 10000;
 const TARGET_LATENCY_JUMP = 2;
 const TARGET_LATENCY_TOLERANCE = 0.1;
 const MAX_RATE_CHANGE = 0.15;
+/** REQ-PLY-174, in milliseconds. */
+const AUDIO_FORMAT_WAIT = 300;
 const AAC_FRAME_SAMPLES = 1024;
 // Opus's most common frame size (20ms @ 48000Hz, RFC 7587's fixed clock) —
 // same default OPUSAudioDecoder.ts uses before it knows the real per-packet
@@ -2229,9 +2231,12 @@ export class VideoTagPlayer extends VideoPlayer {
     if (this.videoInfoBox === null) {
       return;
     }
+    const isAudioKnown = this.audioCodecInfo.codecType === this.audioCodecHint;
+    if (!isAudioKnown) this.waitForAudioFormat();
     this.lastInitSegment = initSegment([this.videoInfoBox, this.audioInfo]);
     this.segmentArray.unshift(this.lastInitSegment);
     this.tellMedia({ type: 'init', data: this.lastInitSegment });
+    if (isAudioKnown) this.endWaitForAudioFormat();
     this.appendSegmentToSourceBuffer();
   }
 
@@ -2289,6 +2294,9 @@ export class VideoTagPlayer extends VideoPlayer {
     return buffer;
   }
 
+  /** Segments with video only; those do not depend on the audio format. */
+  private readonly videoSegments = new WeakSet<object>();
+
   private createVideoSegment(boxSize?: number): void {
     if (this.createVideoSegmentTimeout) {
       clearTimeout(this.createVideoSegmentTimeout);
@@ -2324,7 +2332,9 @@ export class VideoTagPlayer extends VideoPlayer {
     }
 
     this.tellSamples(boxInfo, samples);
-    this.pushSegment(mediaSegment(this.sequenseNum, [boxInfo], frameDataBuffer));
+    const segment = mediaSegment(this.sequenseNum, [boxInfo], frameDataBuffer);
+    this.videoSegments.add(segment);
+    this.pushSegment(segment);
     this.sequenseNum++;
 
     this.appendSegmentToSourceBuffer();
@@ -2539,7 +2549,26 @@ export class VideoTagPlayer extends VideoPlayer {
     this.segmentArray.push(segment);
   }
 
+  private audioFormatTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * REQ-PLY-174: holds the first segments until the audio format is known, for a stream that has AAC or Opus sound. It comes with the first
+   * sound, a moment after the first picture, and needs another init segment. After that the browser shows nothing until the next key frame.
+   */
+  private waitForAudioFormat(): void {
+    if (this.playbackFlag || this.lastInitSegment !== null || (this.audioCodecHint !== 'AAC' && this.audioCodecHint !== 'OPUS')) return;
+    this.audioFormatTimer = setTimeout(() => this.endWaitForAudioFormat(), AUDIO_FORMAT_WAIT);
+  }
+  private endWaitForAudioFormat(): void {
+    if (this.audioFormatTimer === null) return;
+    clearTimeout(this.audioFormatTimer);
+    this.audioFormatTimer = null;
+    this.appendSegmentToSourceBuffer();
+  }
+
   private appendSegmentToSourceBuffer(): void {
+    if (this.audioFormatTimer !== null) {
+      return;
+    }
     if (this.sourceBuffer === null || this.sourceBuffer.updating) {
       return;
     }
@@ -3372,6 +3401,8 @@ export class VideoTagPlayer extends VideoPlayer {
       // reference to this player. Drop them immediately here instead of
       // waiting on that.
       this.segmentArray = [];
+      if (this.audioFormatTimer !== null) clearTimeout(this.audioFormatTimer);
+      this.audioFormatTimer = null;
       this.videoSamples = [];
       this.audioSamples = [];
       this.boxStartTime = [];
@@ -3658,7 +3689,9 @@ export class VideoTagPlayer extends VideoPlayer {
       this.opusActive = isOpus;
       this.opusActiveIsHintOnly = false;
 
-      this.segmentArray = [];
+      // REQ-PLY-174: video stays, with the new init segment before it. The first key frame can still be waiting here, and without it
+      // nothing is shown until the next one.
+      this.segmentArray = this.segmentArray.filter((segment) => this.videoSegments.has(segment));
       this.audioSamples = [];
       this.createInitSegment();
     }

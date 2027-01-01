@@ -8050,3 +8050,8 @@ listener only: for the other one it would mean a new format, and a new file.
 Live only. Playback feeds frame by frame: `decoderWorker` answers each with a picture or `notReady`, and an asynchronous decoder cannot. The H.264 header
 is changed as for a `<video>` (REQ-PLY-152), or the decoder holds pictures back. A graphics card gives NV12, so the colors are sorted in the worker:
 drawing the `VideoFrame` itself would save that, but the capture, the picture callback and the fisheye view read the canvas as it is now.
+
+## One init segment at the start (REQ-PLY-174, 2027-01-01)
+
+Found because the end-to-end test failed once in CI. Putting the key frame again after the second init segment was considered: Chrome goes on with the old
+pictures of an overlapped range until the next key frame in the new ones, so it would stand still as well. So the first segment waits instead.
