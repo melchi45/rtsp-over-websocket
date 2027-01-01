@@ -1,0 +1,12 @@
+# The image takes the source only. Keys, passwords and local settings must not get into it.
+.git
+.env
+.env.*
+.npmrc
+certs
+**/*.key
+**/*.crt
+dist
+**/node_modules
+**/*.tsbuildinfo
+docs/images
