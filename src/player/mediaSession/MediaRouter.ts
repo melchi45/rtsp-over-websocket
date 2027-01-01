@@ -1724,6 +1724,8 @@ export class MediaRouter {
       }
       case 'VP9':
       case 'AV1': {
+        // `type="canvas"` is honoured; "video" stays subject to the checks below: without support a <video> would stay black.
+        if (this.defaultVideoTagMode === 'canvas') break;
         const mediaSourceIsTypeSupported = (globalThis as unknown as { MediaSource?: { isTypeSupported(t: string): boolean } }).MediaSource
           ?.isTypeSupported;
         const hasBridgeSupport = typeof (globalThis as unknown as { MediaStreamTrackGenerator?: unknown }).MediaStreamTrackGenerator !== 'undefined';
@@ -1733,6 +1735,8 @@ export class MediaRouter {
         break;
       }
       case 'VP8': {
+        // `type="canvas"` is honoured; "video" stays subject to the checks below: without support a <video> would stay black.
+        if (this.defaultVideoTagMode === 'canvas') break;
         // No real-MSE tier for VP8 (see defaultRealMseCodecString) — only
         // ever reaches 'video' via the WebCodecs-bridge tier.
         const hasBridgeSupport = typeof (globalThis as unknown as { MediaStreamTrackGenerator?: unknown }).MediaStreamTrackGenerator !== 'undefined';

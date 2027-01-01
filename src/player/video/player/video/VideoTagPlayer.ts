@@ -2294,7 +2294,7 @@ export class VideoTagPlayer extends VideoPlayer {
     }
 
     const samples = boxSize ? this.videoSamples.splice(0, boxSize) : this.videoSamples.splice(0);
-    const boxInfo: Mp4BoxInfo = { id: 1, samples: samples as unknown as Mp4Sample[], baseMediaDecodeTime: this.baseVideoTime, type: 'video' };
+    const boxInfo: Mp4BoxInfo = { id: 1, samples: samples as unknown as Mp4Sample[], baseMediaDecodeTime: this.baseVideoTime, type: 'video', hasKeyFrameFlags: this.codec === 'VP9' || this.codec === 'AV1' };
     const frameDataBuffer = this.createFrameDataBuffer(samples);
     this.pushBoxStartTime(boxInfo.baseMediaDecodeTime / TIME_SCALE);
     this.lastBoxSize = samples.length;
@@ -2425,7 +2425,7 @@ export class VideoTagPlayer extends VideoPlayer {
     if (this.videoSamples.length === 0 || this.audioSamples.length === 0) return;
 
     const videoSamples = boxSize ? this.videoSamples.splice(0, boxSize) : this.videoSamples.splice(0);
-    const videoBoxInfo: Mp4BoxInfo = { id: 1, samples: videoSamples as unknown as Mp4Sample[], baseMediaDecodeTime: this.baseVideoTime, type: 'video' };
+    const videoBoxInfo: Mp4BoxInfo = { id: 1, samples: videoSamples as unknown as Mp4Sample[], baseMediaDecodeTime: this.baseVideoTime, type: 'video', hasKeyFrameFlags: this.codec === 'VP9' || this.codec === 'AV1' };
     const audioSamples = this.audioSamples.splice(0, this.audioSamples.length);
     const audioBoxInfo: Mp4BoxInfo = {
       id: 2,

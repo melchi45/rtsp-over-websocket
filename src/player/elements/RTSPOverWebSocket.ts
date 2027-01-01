@@ -50,6 +50,9 @@ import { FisheyeDewarpView, type FisheyeDewarpSource } from '../util/FisheyeDewa
 import { parseDebugAttribute, validateDebugConfig, type DebugConfig } from '../util/debugLog';
 import { parseBooleanAttribute } from '../util/booleanAttribute';
 
+/** What `codec` takes. */
+const CODEC_NAMES: readonly string[] = ['MJPEG', 'H264', 'H265', 'MPEG4', 'VP8', 'VP9', 'AV1'];
+
 /**
  * Re-punctuates a `YYYYMMDDHHMMSS` compact timestamp (the digit-only shape
  * `generateRTSPURL()`'s camera `playback`/`backup` branches embed in the RTSP
@@ -998,17 +1001,15 @@ export class RTSPOverWebSocket extends HTMLElement {
         break;
       }
       case 'codec': {
-        // AV1/VP8/VP9 decode+render are already wired end to end (depacketize → WebCodecs decode →
-        // canvas/MSE render) but not accepted here yet — tracked as docs/ROADMAP.md's M-1.
         if (typeof newValue === 'undefined') {
           this._codec = null;
-        } else if (newValue !== 'MJPEG' && newValue !== 'H264' && newValue !== 'H265' && newValue !== 'MPEG4') {
+        } else if (!CODEC_NAMES.includes(newValue as string)) {
           throw new RTSPOverWebSocketError({
             channelId: this.channel,
             elementId: this.getAttribute('id') ?? undefined,
             errorCode: fromHex('0x0414'),
             place: 'RTSPOverWebSocket.ts:codec',
-            message: "invalid input parameter value, check your input parameter type, Only 'MJPEG', 'H264', 'H265' and 'MPEG4' values are possible."
+            message: `invalid input parameter value, check your input parameter type, only ${CODEC_NAMES.join(', ')} are possible.`
           });
         } else {
           this._codec = newValue;
@@ -2840,14 +2841,13 @@ export class RTSPOverWebSocket extends HTMLElement {
     return this._codec;
   }
   set codec(v: string) {
-    // Same AV1/VP8/VP9 gap as attributeChangedCallback's 'codec' case above — see docs/ROADMAP.md's M-1.
-    if (v !== 'MJPEG' && v !== 'H264' && v !== 'H265' && v !== 'MPEG4') {
+    if (!CODEC_NAMES.includes(v)) {
       throw new RTSPOverWebSocketError({
         channelId: this.channel,
         elementId: this.getAttribute('id') ?? undefined,
         errorCode: fromHex('0x0414'),
         place: 'RTSPOverWebSocket.ts:codec',
-        message: "invalid input parameter value, check your input parameter type, Only 'MJPEG', 'H264', 'H265' and 'MPEG4' values are possible."
+        message: `invalid input parameter value, check your input parameter type, only ${CODEC_NAMES.join(', ')} are possible.`
       });
     }
     this._codec = v;
@@ -6214,6 +6214,8 @@ export class RTSPOverWebSocket extends HTMLElement {
             case 'JPEG':
               codec = 'MJPEG';
               break;
+            default:
+              codec = statistics.codec;
           }
           this.videoCodecElement.textContent = 'video: ' + codec;
         }

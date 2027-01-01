@@ -66,6 +66,7 @@ that file's Context note for why.*
 | 2026-12-31 | REQ-PLY-153: `setMediaCallback()` gives a host the samples that go into the `SourceBuffer`. |
 | 2026-12-31 | REQ-PLY-155: `correctDecodeClock()`. |
 | 2026-12-31 | REQ-PLY-154: `setMediaCallback()` asks the MJPEG encoder for a key frame. |
+| 2027-01-01 | `createVideoSegment()` and `createSegment()` set `hasKeyFrameFlags` for VP9 and AV1: VP9 with sound failed with `PIPELINE_ERROR_DECODE` after the second init segment (REQ-PLY-159) |
 
 ---
 

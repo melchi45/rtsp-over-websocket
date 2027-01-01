@@ -9,6 +9,7 @@ test cases.*
 
 | Date | Change |
 | --- | --- |
+| 2027-01-01 | Added REQ-PLY-158 (`type` and `codec` for VP8, VP9 and AV1) and REQ-PLY-159 (key frames of VP9 and AV1 segments). |
 | 2027-01-01 | Added REQ-PLY-157 (connecting again after a lost stream), REQ-SRV-017 (test pattern source) and REQ-SRV-064 (`RTSP_WS_HOST`). |
 | 2026-12-31 | Added REQ-PLY-156: a `statistics` event with the received data. |
 | 2026-12-31 | Added REQ-PLY-155: the decode clock of Live video keeps to its presentation clock. |
@@ -694,6 +695,11 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `util/fullscreen.ts`. **Behavior change for hosts:** a host that answers `changefullscreen` by writing
   `fullscreen = !fullscreen` (wisenet-camera-discovery's FR-11.1, kept from its legacy page) now exits
   fullscreen right after entering it, because the setter acts; such a host must drop that echo.
+- **REQ-PLY-159** *(added 2027-01-01)*: In the MP4 segments of VP9 and AV1, each sample MUST say whether it is a key frame. Chrome believes
+  this for these two; the first sample of every segment was always called one. When the player started the media again because the audio
+  format became known, the browser decoded from a picture that was none, and the video failed. H.264, H.265 and MJPEG segments stay as they were.
+- **REQ-PLY-158** *(added 2027-01-01)*: `type` MUST also decide for VP8, VP9 and AV1: `canvas` always, `video` only where the browser can play
+  the codec in a `<video>`. `codec` MUST take `VP8`, `VP9` and `AV1`, and the statistics panel MUST name them.
 - **REQ-PLY-157** *(added 2027-01-01)*: After a lost stream (Live and Playback; the error codes of §4.5 that always did this) the element
   MUST connect again by itself: the first time at once, then after 1, 2, 4, 8 ... s, at most `reconnectMaxDelay` (default 10000 ms) each. A
   stream that played for 10 s starts the count again. `reconnectMaxAttempts` (default 0: no limit) ends it. Both are also attributes

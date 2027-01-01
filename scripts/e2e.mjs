@@ -106,6 +106,18 @@ async function plays(page, what) {
   console.log(`ok - ${what}`);
 }
 
+async function showsInCanvas(page, what) {
+  await until(what, () => page.evaluate(() => {
+    const canvas = document.querySelector('#p canvas');
+    if (!canvas?.width) return false;
+    const copy = Object.assign(document.createElement('canvas'), { width: 64, height: 36 });
+    const context = copy.getContext('2d');
+    context.drawImage(canvas, 0, 0, 64, 36);
+    return new Set(new Uint32Array(context.getImageData(0, 0, 64, 36).data.buffer)).size > 50;
+  }));
+  console.log(`ok - ${what}`);
+}
+
 const seen = (page, type) => page.evaluate((type) => window.seen.filter((event) => event.type === type), type);
 
 let browser = null;
@@ -127,15 +139,17 @@ try {
 
   await page.evaluate(() => document.querySelector('#p').stop());
   await play(page, 1, 'canvas');
-  await until('the canvas shows the test pattern', () => page.evaluate(() => {
-    const canvas = document.querySelector('#p canvas');
-    if (!canvas?.width) return false;
-    const copy = Object.assign(document.createElement('canvas'), { width: 64, height: 36 });
-    const context = copy.getContext('2d');
-    context.drawImage(canvas, 0, 0, 64, 36);
-    return new Set(new Uint32Array(context.getImageData(0, 0, 64, 36).data.buffer)).size > 50;
-  }));
-  console.log('ok - H.264 test pattern plays in a canvas');
+  await showsInCanvas(page, 'H.264 test pattern plays in a canvas');
+  // No AV1: ffmpeg before 9.0 cannot send it to MediaMTX.
+  for (const [index, codec] of ['VP8', 'VP9', 'MJPEG'].entries()) {
+    await startSession(codec, index + 1);
+    await page.evaluate(() => document.querySelector('#p').stop());
+    await play(page, index + 2);
+    await plays(page, `${codec} plays in a video`);
+    await page.evaluate(() => document.querySelector('#p').stop());
+    await play(page, index + 2, 'canvas');
+    await showsInCanvas(page, `${codec} plays in a canvas when asked to`);
+  }
   await page.evaluate(() => document.querySelector('#p').stop());
   await play(page, 1);
   await plays(page, 'plays in a video again');

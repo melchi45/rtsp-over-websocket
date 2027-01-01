@@ -83,6 +83,8 @@ export interface Mp4BoxInfo {
   baseMediaDecodeTime: number;
   type: 'video' | 'audio';
   defaultSampleDuration?: number;
+  /** Video: mark key frames by each sample's `frameInfo.frameType` (REQ-PLY-159). Without it the first sample counts as one. */
+  hasKeyFrameFlags?: boolean;
 }
 
 export function initSegment(tracks: (Mp4VideoTrackInfo | Mp4AudioTrackInfo)[]): Uint8Array;
