@@ -17,7 +17,7 @@ function newPlayer(audioCodecHint?: string): Internals {
   vi.stubGlobal('VTTCue', class {});
   const appended: Uint8Array[] = [];
   return Object.assign(Object.create(VideoTagPlayer.prototype) as Internals, {
-    appended, audioCodecHint, audioFormatTimer: null, audioCodecInfo: { codecType: 0, bitrate: 0 }, videoSegments: new WeakSet(), realAacActive: false, opusActive: false,
+    appended, audioCodecHint, audioFormatTimer: null, audioCodecInfo: { codecType: 0, bitrate: 0 }, videoSegments: new WeakSet(), realAacActive: false, opusActive: false, sourceBufferAudioIsOpus: false,
     playbackFlag: false, videoSamples: [], audioSamples: [], segmentArray: [], boxStartTime: [], baseVideoTime: 0, baseAudioTime: 0, sequenseNum: 1,
     mediaCallback: null, lastInitSegment: null, timestampTextTrackId: 0, videoElement: { textTracks: [{ addCue: () => {} }] },
     sourceBuffer: { updating: false, appendBuffer: (data: Uint8Array) => appended.push(data) }, isSourceBufferDetached: () => false, resetBaseDecodingTime: () => undefined,
