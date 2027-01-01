@@ -752,8 +752,8 @@ npm run stop:server          # stops whatever is listening on those ports
 No internet, or just a quick check? In the demo page press **Use test pattern** instead of entering a YouTube address (API:
 `"youtubeUrl": "test:pattern"`). `ffmpeg` then makes a moving picture and a tone itself.
 
-The server answers every computer that can reach yours, without a password for its REST API. Set `RTSP_WS_HOST=127.0.0.1` to allow
-this computer only.
+The server answers every computer that can reach yours. Set `RTSP_WS_HOST=127.0.0.1` to allow this computer only, or
+`RTSP_WS_API_KEY` to ask for a key (see "Who can connect" below).
 
 Each `start:server*` script first stops an earlier copy of the server, then runs three checks
 (`scripts/ensure-mediamtx.js`, `ensure-yt-dlp.js`, `ensure-bgutil-pot-provider.js`), then builds and starts the
@@ -774,12 +774,33 @@ paths, `MEDIAMTX_BIN`/`MEDIAMTX_CONFIG`, ...) — see `.env.example` for the ful
 machine-specific and gitignored; `.env.example` stays tracked as the template.
 
 HTTPS needs a certificate in `certs/`. If there is none, `start:server:https` stops with an error. Run
-`npm run start:player` once: it creates a self-signed certificate that the server then uses too. (The server's own
-error message names this script `serve:player`; that script does not exist.)
+`npm run start:player` once: it creates a self-signed certificate that the server then uses too.
 
-**Who can connect.** The server listens on all network interfaces, its REST API has no login, and CORS is open.
-Anyone on the same network can reach it unless a firewall blocks the port. It is a demo tool: do not expose it to the
-internet.
+**Who can connect.** The server listens on all network interfaces and CORS is open. Without a key, anyone on the same
+network, and any website open in a browser there, can use its REST API. With `RTSP_WS_API_KEY=<a long random text>` every
+request under `/api` needs the header `Authorization: Bearer <key>`; in the demo page, enter it under **Access key**. The demo page
+itself, `/health` and the WebSocket do not ask for the key: a viewer signs in with the user name and password of the session.
+Over plain `http` the key can be read on the way. It is a demo tool: do not expose it to the internet.
+
+**Own videos and cameras.** Besides YouTube and the test pattern, the server can play files and RTSP cameras. You list them;
+whoever uses the API can only choose from that list, by name, and never sees an address or a password of a camera. Both need
+`RTSP_WS_API_KEY`:
+
+```
+RTSP_WS_API_KEY=<a long random text>
+RTSP_WS_MEDIA_DIR=/home/you/videos
+RTSP_WS_CAMERAS=front=rtsp://user:password@192.168.0.10/profile1 yard=rtsp://192.168.0.11/stream
+```
+
+`GET /api/sources` lists them (`camera:front`, `file:holiday/beach.mp4`), and the demo page shows them next to **Use test
+pattern**. In a password, write special characters as in any address (`@` is `%40`, a space is `%20`). `ffmpeg` gets the address on its command line, so
+other users of the same computer can see it in the process list.
+
+**Long use.** With **Repeat** (`"repeat": true`) a source starts again at its end. A file goes on without a break. A YouTube
+video is fetched again, and its viewers are disconnected and connect again. A finished session leaves the list after 60 minutes
+(`RTSP_WS_SESSION_KEEP_MINUTES`, `0`: never). If a viewer's network is too slow, at most 8 MB wait for it
+(`RTSP_WS_VIEWER_BUFFER_MB`); then pictures are left out until it catches up, and after 30 seconds without any progress it is
+disconnected.
 
 Once running, open `http://localhost:4000/` (or `https://localhost:4001/`) — the server serves the demo page
 directly. The Player tab connects to any `<rtsp-over-websocket>`-compatible device; the Server tab drives the
@@ -790,22 +811,36 @@ ports (4010/4011) — not required now that `src/server` serves the demo page it
 
 ### Running on Windows
 
-The `npm run start:server*` and `stop:server` scripts are written for Linux. They call `which`, `lsof` and `sleep`,
-and `ensure-yt-dlp.js` saves the Unix build of `yt-dlp`, which Windows cannot run but the server would then prefer.
-`build:demo` also uses `mkdir -p` and `cp`. On Windows, start the server directly instead. These steps were checked
-on Windows with Node.js 24 on 2027-01-01:
+The same commands work on Windows, in `cmd` and in PowerShell:
 
-1. Build on Linux or in WSL (`npm install`, `npm run build:player`, `npm run build:server`) and copy `dist/` into the
-   Windows folder.
-2. Put the Windows versions of `ffmpeg.exe`, `yt-dlp.exe` and `mediamtx.exe` in one folder and add it to `PATH`.
-   Make sure there is no `%USERPROFILE%\.local\bin\yt-dlp` left over from the Linux script.
-3. Run `npm install` in the Windows folder.
-4. In one window, start MediaMTX from its own folder, so that it finds its `mediamtx.yml`: `mediamtx`
-5. In a second window, in this repository: `node dist\server\index.js --http`
-6. Open `http://127.0.0.1:4000/`. Press `Ctrl+C` in both windows to stop.
+1. Install [Node.js](https://nodejs.org/) 20 or later.
+2. Put `ffmpeg.exe`, `ffprobe.exe`, `mediamtx.exe` and its `mediamtx.yml` in folders that are on `PATH`. Or set `MEDIAMTX_BIN` and
+   `MEDIAMTX_CONFIG` in `.env`.
+3. In this repository: `npm install`, `npm run build:player`, `npm run start:server:http`
+4. Open `http://127.0.0.1:4000/`. `npm run stop:server` stops everything.
 
-Without `deno` and the PO Token provider described below, some videos fail with `403`. The video in the screenshots
-above worked without them.
+`yt-dlp.exe` is downloaded to `%USERPROFILE%\.local\bin` by the start script. For HTTPS, `start:player` uses the `openssl` of Git for
+Windows to make the certificate. Without `deno` and the PO Token provider described below, some videos fail with `403`.
+
+### Running with Docker
+
+The image holds the server, the player, `ffmpeg`, MediaMTX, `yt-dlp` and `deno`. Nothing else has to be installed.
+
+```
+docker build -t rtsp-over-websocket .
+docker run --rm -p 127.0.0.1:4000:4000 rtsp-over-websocket
+```
+
+Then open `http://127.0.0.1:4000/`. The `127.0.0.1:` keeps it to this computer; leave it out, and set a key, to let others in:
+
+```
+docker run --rm -p 4000:4000 -e RTSP_WS_API_KEY=<key> -e RTSP_WS_MEDIA_DIR=/media -v /home/you/videos:/media:ro rtsp-over-websocket
+```
+
+- The PO Token provider is not in the image, so some YouTube videos fail with `403`.
+- AV1 output does not work: it needs `ffmpeg` 9 (see below), and the image has the version of Debian.
+- YouTube changes often. When videos stop working, build the image again with `--no-cache` to get the latest `yt-dlp`.
+- For HTTPS, mount a certificate and set `RTSP_WS_PROTOCOL=https`, `RTSP_WS_TLS_KEY` and `RTSP_WS_TLS_CERT`, and publish port 4001.
 
 ### External tools required by src/server
 
@@ -966,13 +1001,15 @@ will fail at the final publish step (`ffmpeg` → MediaMTX) with `Connection ref
 npm run test:player         # vitest run (src/player)
 npm run test:player:watch   # vitest watch mode
 npm run test:server         # vitest run (src/server)
+npm run test:scripts        # the start scripts (node --test)
 npm run test:e2e            # real server + built player in Chrome; needs ffmpeg, MediaMTX, Chrome, and both builds
 ```
 
 GitHub runs all of them for every pull request and before anything is published (`.github/workflows/test.yml`).
-`test:e2e` needs no YouTube: its source is a generated test pattern.
+`test:e2e` needs no YouTube: its source is a generated test pattern. For pull requests GitHub also starts the server on Windows and
+in the Docker image and receives video from it (`scripts/smoke.mjs`).
 
-One file of the player's suite is skipped: the live-device test described below. Most of the server is still checked by hand;
+One file of the player's suite is skipped: the live-device test described below. Part of the server is still checked by hand;
 [docs/test-script.md](docs/test-script.md) has the steps. The demo page's **Test** tab runs 37 more checks in the browser.
 
 Older documents mention "parity tests" against a `legacy-player` submodule. Neither the submodule nor those tests are

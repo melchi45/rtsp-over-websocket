@@ -36,6 +36,7 @@
 | 2026-09-16 | Revised TC-PLY-135 and added TC-PLY-137 through TC-PLY-140 for REQ-PLY-139 (ROI boxes are now hollow, not filled, and a `Window`-less inactive Motion Detection event clears every active window instead of being dropped). |
 | 2026-09-16 | Added TC-PLY-141b (confirms a `Window`-present inactive event still targets just that one window, not REQ-PLY-139's "clear everything" fallback) and TC-PLY-142b for REQ-PLY-144 (the "Motion Detection" switch re-dispatches `'motiondetectionshow'`/re-fetches the ROI catalog on every re-show, not just the first). |
 | 2027-01-01 | Coverage column corrected: many "Auto" rows pointed to test files that are not in this repository. TC-PLY-004 and TC-E2E-003 expected results updated. |
+| 2027-01-02 | Stage 5: TC-SRV-018, 019, 022, 037, 048, 065, 066 |
 
 ---
 
@@ -175,6 +176,13 @@ Legend: **Auto** = covered by an existing automated test · **Manual** = exercis
 | TC-SRV-072 | REQ-SRV-061 | TLS cert/key files deleted/missing | `npm run start:server:https` | Process exits with code 1 and a clear error naming the missing paths | Manual |
 | TC-SRV-073 | REQ-SRV-062 | MediaMTX not running | Start the server (either mode) | Server still starts and serves `/health`/REST API; logs a MediaMTX-unreachable warning | Manual |
 | TC-SRV-064 | REQ-SRV-064 | `RTSP_WS_HOST=127.0.0.1` | Start the server, connect from another computer | Refused; `http://127.0.0.1:4000/health` answers | Manual |
+| TC-SRV-018 | REQ-SRV-018, 021 | Key, folder and camera set | List, probe and play a file and a camera; ask for paths outside the folder, links, unknown names | Listed ones play; all others `400`; no password in answers or in the log | Auto — `stage5.test.ts`, `npm run test:e2e` |
+| TC-SRV-019 | REQ-SRV-019 | 4 s clip with `repeat` | Watch longer than twice its length; the same as a YouTube video (stand-in for `yt-dlp`) | File: no reconnect. Video: the player connects again and plays | Auto — `npm run test:e2e` |
+| TC-SRV-022 | REQ-SRV-022 | `RTSP_WS_API_KEY` set | Requests without, with a wrong and with the right key | `401`, `401`, answer; `/health` always answers | Auto — `stage5.test.ts`, `npm run test:e2e` |
+| TC-SRV-037 | REQ-SRV-037 | Running and finished sessions | Time passes | Only the old finished one is removed | Auto — `stage5.test.ts` |
+| TC-SRV-048 | REQ-SRV-048 | A viewer that stops reading while 36 MB arrive | Read again | Never more than the limit plus one piece waits; the next picture is a key frame | Auto — `stage5.test.ts` |
+| TC-SRV-065 | REQ-SRV-065 | Windows | `test:scripts`; start, `scripts/smoke.mjs`, stop | Video arrives; no process and no open port is left | Auto — GitHub, pull requests |
+| TC-SRV-066 | REQ-SRV-066 | Docker | Build, run, `scripts/smoke.mjs`, stop | Video arrives; not root; stops within 8 s | Auto — GitHub, pull requests |
 | TC-SRV-074 | REQ-SRV-070 | Session data present | Inspect any `PublicSession` returned by the REST API | No `password` field anywhere in the JSON | Auto-adjacent (grep the response); also implied by TC-SRV-025/028 |
 
 ## 12. End-to-end (Player + Server)

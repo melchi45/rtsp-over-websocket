@@ -11,6 +11,7 @@ entry this document supersedes as the canonical list.*
 
 | Date | Change |
 | --- | --- |
+| 2027-01-02 | Stage 5 done (M-26 to M-31) |
 | 2027-01-01 | Stage 4 done (M-21 to M-25) |
 | 2027-01-01 | Stage 3 done (M-17 to M-20) |
 | 2027-01-01 | Stage 2 done (M-12 to M-16) |
@@ -109,12 +110,12 @@ M-1 belongs here.
 
 | ID | Area | Milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
-| M-26 | Server | Start scripts that work on Windows | Planned | They use `which`, `lsof`, `ps`, `sleep`, `mkdir -p`, `cp`. |
-| M-27 | Server | Docker image | Planned | — |
-| M-28 | Server | Login for the REST API | Planned | — |
-| M-29 | Server | Do not fill memory for a slow viewer | Planned | `ws.send` without a look at `bufferedAmount`. |
-| M-30 | Server | Repeat a video; remove finished sessions | Planned | — |
-| M-31 | Server | A local file or an RTSP camera as the source | Planned | Needs a rule for which files and addresses are allowed. |
+| M-26 | Server | Start scripts that work on Windows | Done | REQ-SRV-065. Checked on Windows by GitHub. |
+| M-27 | Server | Docker image | Done | REQ-SRV-066. Without PO Token provider and AV1. |
+| M-28 | Server | Login for the REST API | Done | REQ-SRV-022. One key, `RTSP_WS_API_KEY`; off by default. |
+| M-29 | Server | Do not fill memory for a slow viewer | Done | REQ-SRV-048. |
+| M-30 | Server | Repeat a video; remove finished sessions | Done | REQ-SRV-019, 037. |
+| M-31 | Server | A local file or an RTSP camera as the source | Done | REQ-SRV-018, 021. Only what the owner lists, and only with a key. |
 
 ### Stage 6 — large features
 

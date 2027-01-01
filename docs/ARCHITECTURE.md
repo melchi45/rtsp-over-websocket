@@ -16,6 +16,7 @@ existing RTSP-over-WebSocket source, and the demo server's YouTube → RTSP → 
 | 2026-09-01 | Add "Player build & browser debugging" section (sourcemaps + `build:player:dev`) |
 | 2027-01-01 | Checked against the code and rewritten in plain language. Corrected: folder list (`custom/` is `elements/`; added `react/`, `components/`, `types/`; no `test-support/`), sourcemaps are development-only, the first request is `OPTIONS`, VP8/VP9/AV1/OPUS sessions, `RtpClient` in the layer diagram, the test count. Added overview, class and call-stack diagrams, each with an explanation. |
 | 2027-01-01 | Testing strategy: end-to-end test and server tests |
+| 2027-01-02 | Server: sources, API key, slow viewers, start scripts on Windows, Docker |
 
 ---
 
@@ -359,7 +360,11 @@ Key points:
   (`server.ts`) reads the number from the address in the first RTSP request and looks up the session
   (`services/sessionStore.ts`).
 - **Finished sessions stay in the list.** A `stopped` or `failed` session is kept so that you can see what happened,
-  but its channel can be used again. A `starting` or `live` session blocks its channel (`409`).
+  but its channel can be used again. After 60 minutes it is removed. A `starting` or `live` session blocks its channel (`409`).
+- **Other sources.** Besides YouTube: a test pattern, and the files and cameras the owner has listed (`services/sources.ts`).
+  `ffmpeg` reads those itself; `yt-dlp` is not used.
+- **A key for the REST API** is optional (`api/auth.ts`). Files and cameras need it.
+- **Slow viewers** do not fill the memory: `rtspOverWebSocket/slowViewer.ts` leaves out data while too much waits.
 - **No password is possible.** If the user name and password are both empty, the bridge skips the `401` step. One
   empty and one filled is refused.
 - **One port for both.** `http` and `ws` share `HTTP_PORT` (4000); `https` and `wss` share `HTTPS_PORT` (4001). Choose

@@ -8055,3 +8055,23 @@ drawing the `VideoFrame` itself would save that, but the capture, the picture ca
 
 Found because the end-to-end test failed once in CI. Putting the key frame again after the second init segment was considered: Chrome goes on with the old
 pictures of an overlapped range until the next key frame in the new ones, so it would stand still as well. So the first segment waits instead.
+
+## Demo server: files and cameras are chosen by name, and need a key
+
+`POST /api/sessions` takes `file:<path>` and `camera:<name>` from lists in the server's environment, never an address. An address
+from a caller would turn the server into a way to reach every device of its network, and the camera's password would be in
+`GET /api/sessions`. They need `RTSP_WS_API_KEY` because CORS is `*`: without a key, any website open in a browser on the same
+computer could start a session for a camera and watch it. The answer to a missing key says `Bearer`, not `Basic`: with `Basic` the browser
+opens a password window of its own over the demo page.
+
+## Demo server: a repeated YouTube video is a new stream
+
+ffmpeg's `-stream_loop` needs an input it can rewind; `yt-dlp` writes into a pipe. So the whole session starts again, MediaMTX drops the
+viewers, and the player connects again by itself.
+
+## Start scripts: Windows has no SIGTERM
+
+`process.kill()` ends a process at once there, so the server cannot end its ffmpeg first. `scripts/platform.js` and `transcodeSession.ts` use
+`taskkill /T /F` instead, which ends everything the process started. On the server's ports only `node.exe` is ended: for a published port of
+a container the listener is Docker Desktop itself. The state in `netstat` is translated on some Windows versions; a listening socket is
+known by its remote port 0.
