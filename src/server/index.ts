@@ -22,10 +22,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import express from 'express';
-import { HTTP_PORT, HTTPS_PORT, LISTEN_HOST, MEDIAMTX_HOST, MEDIAMTX_RTSP_PORT, TLS_KEY_PATH, TLS_CERT_PATH } from './config';
+import { API_KEY, HTTP_PORT, HTTPS_PORT, LISTEN_HOST, MEDIAMTX_HOST, MEDIAMTX_RTSP_PORT, SESSION_KEEP_MINUTES, TLS_KEY_PATH, TLS_CERT_PATH } from './config';
 import { buildYoutubeRouter } from './api/youtubeRoutes';
 import { buildSessionRouter } from './api/sessionRoutes';
 import { buildCapabilitiesRouter } from './api/capabilitiesRoutes';
+import { requireApiKey } from './api/auth';
+import { listSources } from './services/sources';
+import { removeFinished } from './services/sessionStore';
 import { attachRtspOverWebSocketServer } from './rtspOverWebSocket/server';
 import { stopAllTranscodes } from './services/transcodeSession';
 import { getYtDlpVersion, isYtDlpVersionStale } from './services/youtubeProbe';
@@ -108,7 +111,7 @@ async function main(): Promise<void> {
   app.use((req, res, next) => {
     res.header('Access-Control-Allow-Origin', '*');
     res.header('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
-    res.header('Access-Control-Allow-Headers', 'Content-Type');
+    res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     if (req.method === 'OPTIONS') {
       res.sendStatus(204);
       return;
@@ -116,10 +119,20 @@ async function main(): Promise<void> {
     next();
   });
 
+  app.use('/api', requireApiKey(API_KEY));
   app.use('/api/youtube', buildYoutubeRouter());
   app.use('/api/sessions', buildSessionRouter());
   app.use('/api/capabilities', buildCapabilitiesRouter());
+  app.get('/api/sources', (_req, res) => {
+    listSources().then(
+      (sources) => res.json(sources),
+      (error: unknown) => res.status(500).json({ error: error instanceof Error ? error.message : String(error) })
+    );
+  });
   app.get('/health', (_req, res) => res.json({ ok: true }));
+
+  if (SESSION_KEEP_MINUTES > 0) setInterval(() => removeFinished(SESSION_KEEP_MINUTES * 60000), 60000).unref();
+  console.log(API_KEY ? '[server] REST API: a key is needed (RTSP_WS_API_KEY)' : '[server] REST API: open to everyone who reaches the port (set RTSP_WS_API_KEY to ask for a key)');
 
   const mode = await resolveServerMode();
   const wantHttp = mode === 'http' || mode === 'both';

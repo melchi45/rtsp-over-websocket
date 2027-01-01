@@ -39,7 +39,24 @@ export const MAX_PENDING_RTSP_TEXT_BYTES = 1024 * 1024;
  * session is declared failed-to-start. */
 export const TRANSCODE_STARTUP_TIMEOUT_MS = 20000;
 
-const LOCAL_YT_DLP_PATH = path.join(os.homedir(), '.local', 'bin', 'yt-dlp');
+/** Key for the REST API (`Authorization: Bearer <key>`). Unset: everyone who reaches the port may use it. */
+export const API_KEY = process.env.RTSP_WS_API_KEY || undefined;
+
+/** Folder whose videos may be used as `file:<path in the folder>`. Unset: none. */
+export const MEDIA_DIR = process.env.RTSP_WS_MEDIA_DIR ? path.resolve(process.env.RTSP_WS_MEDIA_DIR) : undefined;
+/** Cameras that may be used as `camera:<name>`: `name=rtsp://...`, separated by spaces. */
+export const CAMERAS = process.env.RTSP_WS_CAMERAS || '';
+
+/** Minutes a finished session stays in the list. 0: until it is deleted. */
+export const SESSION_KEEP_MINUTES = Number(process.env.RTSP_WS_SESSION_KEEP_MINUTES ?? 60);
+
+/** More than this waits for a viewer: pictures and sound are left out until half of it is sent. */
+export const VIEWER_BUFFER_LIMIT_BYTES = (Number(process.env.RTSP_WS_VIEWER_BUFFER_MB) || 8) * 1024 * 1024;
+/** A viewer that takes nothing for this long while data waits is disconnected. */
+export const VIEWER_STALL_TIMEOUT_MS = 30000;
+
+// scripts/platform.js (LOCAL_YT_DLP) installs to the same place.
+const LOCAL_YT_DLP_PATH = path.join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp');
 
 /** Prefers a user-local ~/.local/bin/yt-dlp over whatever a bare 'yt-dlp'
  * would resolve to via PATH. This dev environment's distro package

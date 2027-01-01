@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { probeYoutubeVideo } from '../services/youtubeProbe';
+import { isKnownSource, probeSource } from '../services/sources';
 
 export function buildYoutubeRouter(): Router {
   const router = Router();
@@ -10,8 +10,12 @@ export function buildYoutubeRouter(): Router {
       res.status(400).json({ error: 'query param "url" is required' });
       return;
     }
+    if (/^(file|camera):/.test(youtubeUrl) && !isKnownSource(youtubeUrl)) {
+      res.status(400).json({ error: 'this source is not in GET /api/sources' });
+      return;
+    }
     try {
-      const probe = await probeYoutubeVideo(youtubeUrl);
+      const probe = await probeSource(youtubeUrl);
       res.json(probe);
     } catch (error) {
       res.status(502).json({ error: error instanceof Error ? error.message : String(error) });

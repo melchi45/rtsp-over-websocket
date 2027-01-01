@@ -50,7 +50,8 @@ export interface CodecAvailability {
 }
 
 export interface CreateSessionRequest {
-  /** An http(s) YouTube URL, or TEST_PATTERN_URL. */
+  /** An http(s) YouTube URL, TEST_PATTERN_URL, or `file:<path>` / `camera:<name>` from the
+   * server's own list (services/sources.ts). */
   youtubeUrl: string;
   resolutionHeight: number;
   videoCodec: VideoCodec;
@@ -81,6 +82,9 @@ export interface CreateSessionRequest {
    * when `username`/`password` are empty (no-auth session) — there is no challenge to choose an
    * algorithm for. */
   digestAlgorithm?: 'MD5' | 'SHA-256';
+  /** Start again when the source ends. A file goes on without a break; for a YouTube video the
+   * stream is started again, so viewers are disconnected and have to connect again. */
+  repeat?: boolean;
 }
 
 export type SessionStatus = 'starting' | 'live' | 'stopped' | 'failed';
@@ -99,6 +103,8 @@ export interface Session {
   /** MediaMTX publish path this session's ffmpeg process pushes to. */
   mediaMtxPath: string;
   createdAt: string;
+  /** When it became `stopped` or `failed`. */
+  finishedAt?: string;
   error?: string;
 }
 

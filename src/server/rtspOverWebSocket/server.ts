@@ -25,7 +25,8 @@ import net from 'node:net';
 import type { Server as HttpServer } from 'node:http';
 import type { Server as HttpsServer } from 'node:https';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { BACKEND_CONNECT_TIMEOUT_MS, KEYFRAME_GATE_TIMEOUT_MS, MEDIAMTX_HOST, MEDIAMTX_RTSP_PORT, MAX_AUTH_ATTEMPTS } from '../config';
+import { BACKEND_CONNECT_TIMEOUT_MS, KEYFRAME_GATE_TIMEOUT_MS, MEDIAMTX_HOST, MEDIAMTX_RTSP_PORT, MAX_AUTH_ATTEMPTS, VIEWER_BUFFER_LIMIT_BYTES, VIEWER_STALL_TIMEOUT_MS } from '../config';
+import { SlowViewerGuard } from './slowViewer';
 import { verifyDigest } from './digest';
 import {
   buildRtspResponse,
@@ -109,6 +110,8 @@ function handleConnection(ws: WebSocket): void {
   let gatingEnabled = false;
   let gateOpen = false;
   let gateDeadline = 0;
+  let behind = false;
+  const guard = new SlowViewerGuard(VIEWER_BUFFER_LIMIT_BYTES, VIEWER_STALL_TIMEOUT_MS);
   const pendingCseqMethod = new Map<string, string>();
   const pendingSetupIsVideo = new Map<string, boolean>();
 
@@ -288,6 +291,22 @@ function handleConnection(ws: WebSocket): void {
               if (backendBuf.length < total) break;
               const frame = backendBuf.slice(0, total);
               backendBuf = backendBuf.slice(total);
+
+              const verdict = guard.check(ws.bufferedAmount, Date.now());
+              if (verdict === 'close') {
+                console.warn(`[RtspOverWebSocket][${session?.id.slice(0, 8)}] the viewer takes no data — disconnecting it`);
+                ws.terminate(); // close() would wait behind the data that is not taken
+                cleanup();
+                return;
+              }
+              if (verdict === 'drop') {
+                if (!behind) console.warn(`[RtspOverWebSocket][${session?.id.slice(0, 8)}] the viewer is too slow — leaving out data until it catches up`);
+                behind = true;
+                gateOpen = false; // go on with a whole picture
+                gateDeadline = Date.now() + KEYFRAME_GATE_TIMEOUT_MS;
+                continue;
+              }
+              behind = false;
 
               if (gatingEnabled && !gateOpen && channelId === videoRtpChannel) {
                 if (Date.now() > gateDeadline) {
