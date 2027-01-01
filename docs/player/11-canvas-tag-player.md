@@ -26,6 +26,7 @@ for the sibling `<video>`-tag/MSE pipeline and its own History for the full spli
 | 2026-09-08 | Fixed two more Mermaid render errors in this file's "Class hierarchy" diagram (`:85-`), same underlying issue class as the entry above: the `VideoPlayer` stereotype `<<abstract, see 05-video-tag-player.md>>` crammed a cross-reference into the stereotype slot (fixed to plain `<<abstract>>`, with the cross-reference moved to a prose sentence right above the diagram instead), and `CanvasTagPlayer ..> "decoderWorker (Worker)" : postMessage/onmessage` used a quoted string with a parenthetical as a relationship target instead of a plain identifier — every other Worker relationship in this doc set (e.g. `07-talk-backup-worker.md`'s `BackupProvider ..> backupWorker`) uses an unquoted bare name, which Mermaid implicitly treats as a class node; fixed to match (`..> decoderWorker`). See `07-talk-backup-worker.md`'s matching stereotype fixes (same day) and `MEMORY.md`. |
 | 2026-09-08 | Expanded "Timestamp callback", requested directly by the user for more concrete detail than the previous "identical to file 05 from here on" hand-wave: added where `timestamp`/`timestamp_usec` themselves originate before `CanvasTagPlayer` ever sees them (`MediaRouter.handleVideoData()`'s RTCP-Sender-Report-anchored NTP sync, Live-mode only, with the exact `utcTimeStamp`/`timestamp`/`timestamp_usec` formula), a full breakdown of `MediaRouter.sendTimeStamp()` (including the previously-undocumented `lastRenderingTime` side channel step-play's `controlStepPlay()` reads back later) and `RTSPOverWebSocket.onRTSPOverWebSocketTimestamp()` (its 5-step transformation, ending in the dispatched `'timestamp'` event's exact field-by-field shape), and extended the call-stack `sequenceDiagram` to show those internal steps explicitly instead of collapsing them into one `RWS-->>RWS: dispatch(...)` self-message. No behavior change — pure documentation depth increase. |
 | 2026-09-08 | Fixed a Mermaid render error in that same expanded `sequenceDiagram` (introduced by the entry immediately above, same day): `RWS-->>RWS: timestamp.timezone = GMT*60; localTimestamp = curDate + timezone offset -> this._localTimestamp` combined two statements with a `;`, which the Mermaid parser rejected (`Expecting ... arrow token, got '+'`) — every other self-message in this diagram is one clause per line. Fixed by splitting into two separate `RWS-->>RWS:` lines. See `05-video-tag-player.md`'s matching fix (identical line, copied into both diagrams the same day) and `MEMORY.md`. |
+| 2027-01-01 | Corrected when `MediaRouter.selectVideoPlayer()` picks canvas: MJPEG, VP8, VP9 and AV1 now have a `<video>` path too. |
 
 ---
 
@@ -267,16 +268,10 @@ sequenceDiagram
 
 - **Relations & Data Flow.** Created by `StreamPlayer`'s `createCanvasPlayer` factory
   (`() => new CanvasTagPlayer()`), selected by `MediaRouter.selectVideoPlayer()` when `tagMode ===
-  'canvas'` (MJPEG always, small/step-play H264, H265 whenever the browser's `MediaSource` can't
-  handle the negotiated codec profile, or NVR/oversized H264 falls to `video` instead — see
-  `MediaRouter.ts:1308-1391`). `VP8`/`VP9`/`AV1` aren't a case in that `switch` at all, so they fall
-  to `default: break` and land on `'canvas'` too — which is the *correct* outcome for them (not a
-  gap): `CanvasRenderer.setCanvas()`'s codec switch (below) and `decoderWorker`/
-  `WebCodecsVideoDecoder` do fully decode/render these three now (see
-  `03-mediaSession-core-video.md`'s VP8/VP9/AV1 section), and none of them would benefit from the
-  H264/H265-only MSE `<video>`-tag path this `switch` also decides between — WebCodecs decoder
-  output is raw frames, not encoded data MSE could consume, and `vendor/mp4Generator.js` has no
-  `vp08`/`vp09`/`av01` box-type support regardless. `CanvasTagPlayer.init()` creates its own `CanvasRenderer` and
+  'canvas'` (step play always; otherwise H264/H265 from a `camera` up to 1,048,576 pixels live or 1024x768 in playback, or when the browser's
+  `MediaSource` cannot play the codec; MJPEG, VP8, VP9 and AV1 when the browser lacks the features their `<video>` path
+  needs; and every codec when the page sets `type` to `canvas`, except that VP8/VP9/AV1 currently ignore that setting).
+  An `nvr` device uses `<video>` for H264/H265 whenever the browser can play them. `CanvasTagPlayer.init()` creates its own `CanvasRenderer` and
   `StepBufferList`; `sendToBufferManager()` lazily creates its own `PlaybackBufferManager`
   (documented under `mediaSession`) — matching the README's class diagram, which shows
   `CanvasTagPlayer --> PlaybackBufferManager : creates`.

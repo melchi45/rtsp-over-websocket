@@ -20,6 +20,7 @@ subsystem (plus one cross-cutting flow file, 12).*
 | 2026-09-08 | Standards map: added an ISO/IEC 14496-3 row for the two AAC decode tiers and noted the ADTS-generation half of the RFC 3640 row (both for the new `AACWebCodecsAudioDecoder` — file 06 v1.2.0); updated the `AudioPlayerAAC` discrepancy note accordingly. |
 | 2026-09-10 | Added file 12, `12-audio-control-flows.md` — a cross-cutting flow file (not a per-class one, first of its kind in this set), requested directly by the user right after a real Mute/Unmute-vs-Talk reconnect bug was root-caused and fixed (see file 05's and this repo's `MEMORY.md`'s matching entries). Three sequence diagrams (Mute/Unmute, Talk, and the incident's own dummy-audio race) trace each flow end to end across files 01/03/05/06. File count 11 -> 12; the "Two flows run in parallel" section below now points to it for Talk's full detail instead of just a prose bullet. |
 | 2026-12-31 | Removed `Fisheye3D`/`Fisheye3DMulti` and the `three` dependency (GHSA-fq6p-x6j3-cmmq): nothing in `src/player` used them |
+| 2027-01-01 | Checked against the code. Added a beginner section with class and call-stack diagrams; corrected the end-to-end sequence (first request is `OPTIONS`, packets pass through `RtspClient`, the players call the decoders); removed resolved discrepancy notes and updated the MJPEG one. |
 
 ---
 
@@ -34,6 +35,74 @@ It complements two existing documents rather than replacing them:
   codebase; come here for what each class actually *does*, method by method.
 - [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) — repository-wide structure and the two top-level
   runtime flows (playing a stream, the demo server's YouTube→RTSP pipeline).
+
+## Start here if the code is new to you
+
+The player does four jobs, one after the other. Each job has its own folder and its own documents:
+
+| Job | In plain words | Folder | Documents |
+|---|---|---|---|
+| 1. Talk | Ask the camera for its video and get the packets | `network/` | 02 |
+| 2. Rebuild | Put the packets back together into pictures and sound | `mediaSession/` | 03, 04 |
+| 3. Show | Draw the pictures and play the sound | `video/`, `listen/`, `worker/` | 05, 06, 07, 09, 11 |
+| 4. Control | The HTML tag and the "manager" that connect it all | `elements/`, `interface/` | 01 |
+
+The words used here (RTSP, RTP, codec, keyframe, ...) are explained in the
+[README](../../README.md#words-used-in-this-document).
+
+```mermaid
+classDiagram
+    class RTSPOverWebSocket
+    class StreamPlayer
+    class RtspClient
+    class Transport
+    class RtpClient
+    class RtpSession
+    class MediaRouter
+    class VideoPlayer
+    class AudioPlayer
+    class Talk
+    class BackupProvider
+    class MetaDataParser
+
+    RTSPOverWebSocket --> StreamPlayer : 4 control
+    StreamPlayer --> RtspClient : 1 talk
+    RtspClient --> Transport
+    StreamPlayer --> RtpClient : 2 rebuild
+    RtpClient --> RtpSession : one per track
+    RtpSession ..> MediaRouter : finished frames
+    StreamPlayer --> MediaRouter
+    MediaRouter --> VideoPlayer : 3 show
+    MediaRouter --> AudioPlayer
+    MediaRouter --> MetaDataParser
+    MediaRouter --> Talk
+    MediaRouter --> BackupProvider
+    VideoPlayer <|-- VideoTagPlayer
+    VideoPlayer <|-- CanvasTagPlayer
+    AudioPlayer <|-- AudioPlayerGxx
+```
+
+**How to read it.** The numbers are the jobs from the table. An arrow means "creates or uses", the dotted arrow means
+"calls back", and the hollow triangle means "is a kind of". Follow 4, 1, 2, 3 and you have followed the video from the
+camera to the screen. `Talk` (microphone), `BackupProvider` (recording) and `MetaDataParser` (camera events) are extras
+that only run when they are needed.
+
+**What runs for one packet.** The same path as a call stack:
+
+```mermaid
+flowchart TD
+    A["Transport.OnReceive() · 02"] --> B["RtspClient.RtpDataHandler() · 02"]
+    B --> C["RtpClient.sendRtpData() · 03"]
+    C --> D["H264Session / AACSession / ... depacketize() · 03, 04"]
+    D --> E["MediaRouter.onVideoData() or onAudioData() · 03"]
+    E --> F["VideoTagPlayer · 05"]
+    E --> G["CanvasTagPlayer · 11"]
+    E --> H["AudioPlayerGxx · 06"]
+```
+
+**How to read it.** Each box calls the one below it. The number after the dot is the document that describes it. The
+last row is a choice: in `<video>` mode `VideoTagPlayer` gets picture **and** sound; in canvas mode `CanvasTagPlayer`
+gets the picture and `AudioPlayerGxx` the sound.
 
 ## How the set is organized
 
@@ -73,20 +142,31 @@ sequenceDiagram
     participant Dec as *Decoder / worker (06/07)
     participant Rend as CanvasTagPlayer(11) / VideoTagPlayer(05) / AudioPlayerGxx(06) / Talk(07)
 
-    El->>SP: play() / attributeChangedCallback
-    SP->>RC: new RtspClient(...), DESCRIBE
-    RC->>TR: send RTSP (interleaved framing)
-    TR-->>RC: 401 + digest challenge, then 200 OK + SDP
+    El->>SP: play() - new StreamPlayer(), control()
+    SP->>RC: Connect()
+    SP->>RtC: new RtpClient(mediaRouter)
+    RC->>TR: OPTIONS
+    TR-->>RC: 401 + digest challenge, then 200 OK
+    RC->>TR: DESCRIBE
+    TR-->>RC: 200 OK + SDP
     Note over RC,SP: retryAuthentication() path on repeated 401,<br/>no reconnect (see 01, 02)
-    SP->>RtC: new RtpClient(sdp) - one Session subclass per media line
-    RC->>TR: SETUP / PLAY
-    TR-->>RtC: interleaved RTP/RTCP frames
+    RC->>TR: SETUP (once per track)
+    RC->>RtC: sendSdpInfo(tracks) - one Session subclass per track
+    RC->>TR: PLAY
+    TR-->>RC: interleaved RTP/RTCP packets
+    RC->>RtC: sendRtpData()
     RtC->>Sess: depacketize(rtspInterleaved, rtpHeader, rtpPayload)
     Sess->>MR: eventVideoCallback / eventAudioCallback / eventMetaCallback (via *Like DI seam)
-    MR->>Dec: decode (main-thread codec class or worker postMessage)
-    Dec->>Rend: decoded frame / PCM
+    MR->>Rend: onVideoData() / onAudioData() / BufferAudio()
+    Rend->>Dec: decode (canvas mode and audio only)
+    Dec-->>Rend: decoded frame / PCM
     Rend-->>El: pixels on <canvas>/<video>, audio out, or backup/talk data
 ```
+
+**How to read it.** Time runs downwards and the numbers in brackets are the documents of this set. The upper half is
+the conversation with the camera and happens once. The lower half, from "interleaved RTP/RTCP packets" on, repeats for
+every packet until playback stops. The decoder is called **by** the player that needs it, not by `MediaRouter`. In `<video>` mode
+there is usually no decoder step at all, because the browser decodes the picture itself.
 
 The dependency-inversion seam is worth calling out explicitly since it's easy to miss reading any
 single file in isolation: **`MediaRouter` never imports a concrete player, decoder, `Talk`, or
@@ -138,17 +218,12 @@ sections; this is a quick index of which standard governs which part of the wire
 
 ## Notable discrepancies found while writing this set
 
-These were flagged by the agents that produced each file while reading the real source against
-the existing `src/player/README.md`/`docs/ARCHITECTURE.md` summaries. They are not fixed here —
+These were found while reading the real source and re-checked on 2027-01-01. They are not fixed here —
 per `CLAUDE.md`, quirks that look like bugs may be load-bearing for parity tests — but are worth a
 maintainer's attention:
 
-- `docs/ARCHITECTURE.md` still refers to the custom element's directory as `custom/`; the real
-  path is `elements/` (see file 01).
-- `src/player/README.md` describes `RtspClientManager` as `export const RtspClientManager = new
-  RtspClientManagerImpl()` with a "per-channel registry"; the actual code is a lazily-initialized
-  `getInstance()` singleton over a flat, unkeyed array, and it currently has **no callers**
-  anywhere — `StreamPlayer` constructs `RtspClient` directly (see file 02).
+- `RtspClientManager` is a lazily created singleton (`getInstance()`) over a flat array, and it currently has **no
+  callers** anywhere — `StreamPlayer` constructs `RtspClient` directly (see file 02).
 - Several utilities (`BufferList`/`BufferNode`, `Queue`, `FisheyeMeshGenerator`) are
   exported from `util/index.ts` but have no current call sites anywhere in `src/player` (see file
   08).
@@ -168,6 +243,5 @@ maintainer's attention:
   three — that attribute isn't actually required for playback to work (confirmed live), so it's a
   documentation/API-surface gap, not a functional one.
 - `vendor/mp4Generator.js`'s MJPEG `stsd` branch references `types.mpv4`, which doesn't exist in its
-  own `types` table (only `mp4v` does) — an undefined-FourCC bug, but confirmed unreachable:
-  `MediaRouter.selectVideoPlayer()` always forces `tagMode = 'canvas'` for MJPEG, so `VideoTagPlayer`
-  (and this branch) never runs for it (see file 09).
+  own `types` table (only `mp4v` does) — an undefined-FourCC bug, but unreachable: MJPEG can reach `VideoTagPlayer`
+  since 2026-09-03, but only after it has been re-encoded to H.264, so this branch never runs (see file 09).

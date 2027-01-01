@@ -3,7 +3,7 @@
 *Product-level requirements for the two products in this repository: the **Player** (`src/player`) and the
 **Server** (`src/server`, the YouTube-transcode demo/bridge).*
 
-**Version:** 1.1.0 · **Author:** Youngho Kim · **Milestone:** —
+**Version:** 1.1.27 · **Author:** Youngho Kim · **Milestone:** —
 
 **History**
 
@@ -14,6 +14,7 @@
 | 2026-08-26 | Add `deno`/`bgutil-ytdlp-pot-provider` to the Dependencies table (`e9a7e70`) |
 | 2026-09-04 | Add P-13 (ONVIF metadata overlay) to §1.3 |
 | 2026-12-31 | Removed `Fisheye3D`/`Fisheye3DMulti` and the `three` dependency (GHSA-fq6p-x6j3-cmmq): nothing in `src/player` used them |
+| 2027-01-01 | Checked against the code: codec list (VP8/VP9/AV1/Opus), `type` instead of `mode`, who starts MediaMTX, no `legacy-player` submodule, `three` removal is done. |
 
 ---
 
@@ -42,8 +43,8 @@ dependency.
 | P-1 | Connect to an RTSP-over-WebSocket endpoint identified by `hostname`, `port`, `channel`, `username`/`password` (or an attached `sunapiClient`), and `device` (`camera` \| `nvr`-style deployments) attributes. |
 | P-2 | Support four play types: `live`, `playback`, `backup`, `instantplayback` (`mode` attribute / `playType` property), switchable at runtime. |
 | P-3 | Support the core playback command surface: `play()`, `pause()`, `resume()`, `stop()`, `speed()` (variable-rate forward/reverse playback per `RTSPOverWebSocketPlaySpeed`, from 0.125x to 256x and the seek-direction equivalents), `forward()`/`backward()` (playback-mode step navigation), `seeking()`. |
-| P-4 | Decode and render H.264, H.265, and MJPEG video, and AAC/G.711/G.726 audio (plus two-way talk audio), matching what a real camera/NVR can produce. |
-| P-5 | Support two rendering backends selectable via the `type`/`mode` attribute: `canvas` (WebGL/2D canvas decode+render) and `video` (native `<video>` element), plus `auto`. |
+| P-4 | Decode and render H.264, H.265, MJPEG, VP8, VP9 and AV1 video, and AAC/G.711/G.726/Opus audio (plus two-way talk audio). |
+| P-5 | Support two rendering backends selectable via `type` (an attribute read when the element is added to the page, or a property): `canvas` (WebGL/2D canvas decode+render) and `video` (native `<video>` element), plus `auto`. |
 | P-6 | Provide audio controls: `mute()`/`unmute()`/`isMute()`, `getAudioVolume()`/`setAudioVolume()`, two-way `talk()`. |
 | P-7 | Provide local recording/backup: `backup()`, `startBackup()`, `endBackup()`, producing AVI/ZIP output client-side (`src/player/backup`). |
 | P-8 | Provide a still-capture command, `capture(filename?)`, saving the current frame. |
@@ -57,9 +58,8 @@ dependency.
 
 - **Framework-neutral**: importable as plain ESM (`dist/player/rtsp-over-websocket.esm.js`) or a global script
   (`...global.js`), with zero required host-framework dependency for the core element.
-- **Behavioral parity**: every ported module must have automated parity coverage against the legacy source where a
-  `legacy-player` submodule comparison is possible, or contract tests where it isn't (see
-  [ARCHITECTURE.md](ARCHITECTURE.md)).
+- **Behavioral parity**: ported modules keep the legacy behavior. The automated comparison against the legacy source
+  is not part of this repository today; see "Testing strategy" in [ARCHITECTURE.md](ARCHITECTURE.md) for what is.
 - **Build**: TypeScript + Vite (`npm run build:player`); no runtime dependency on Node-only APIs.
 - **Testability without hardware**: fully exercisable against `src/server`'s synthetic RTSP source, requiring no
   physical camera.
@@ -117,7 +117,7 @@ A small Express-based demo/dev server that (a) transcodes a YouTube video into a
 
 - Persisting sessions across a server restart.
 - Authenticating the REST API itself (only the RTSP-over-WebSocket bridge's per-session digest auth is in scope).
-- Spawning or managing the MediaMTX process — it is an external dependency the server only connects to.
+- Spawning or managing the MediaMTX process from the server itself — it only connects to it (the helper script `scripts/ensure-mediamtx.js` can start one).
 - Any codec/resolution the installed `ffmpeg` build cannot encode — `GET /api/capabilities` exists precisely so
   callers can discover this rather than the server silently degrading.
 
@@ -129,8 +129,7 @@ A small Express-based demo/dev server that (a) transcodes a YouTube video into a
 | `yt-dlp` | Server | YouTube probing/downloading; standalone binary recommended over the apt package (staleness) |
 | `deno` | Server | JS runtime `yt-dlp` needs to solve YouTube's signature/"n" challenge; necessary but not sufficient alone (see next row) — installed user-locally, no sudo |
 | `bgutil-ytdlp-pot-provider` | Server | PO Token provider `yt-dlp` needs to download (not just probe) most modern YouTube videos without a `403`; requires Node.js >=22 (separate from this repo's own pinned Node 20). `scripts/ensure-bgutil-pot-provider.js` starts an already-built instance automatically (wired into `npm run start:server*`) but does not install one — see [README.md](../README.md#external-tools-required-by-srcserver) |
-| MediaMTX | Server | External RTSP server the transcode publishes to and the bridge relays from; not spawned by this repo |
-| `legacy-player` git submodule | Player (tests only) | Source of truth for parity tests; absence causes `ENOENT` test failures, not logic failures |
+| MediaMTX | Server | External RTSP server the transcode publishes to and the bridge relays from; not spawned by `src/server`; `scripts/ensure-mediamtx.js` starts an installed copy if none is running |
 
 ## 4. Open issues
 
@@ -145,5 +144,5 @@ product-level summary.
 | Milestone | Area | Status |
 | --- | --- | --- |
 | Allow `AV1`/`VP8`/`VP9` through the Player's `codec` attribute/property validation — decode/render is already wired end to end (P-4); only the public allow-list still rejects them | Player | Planned |
-| Upgrade `three` past `0.84.0` (fisheye dewarp rewrite) | Player | Blocked — see §4 above |
+| Remove the vulnerable `three` dependency | Player | Done (2026-12-31) |
 | Port remaining `legacyHostInterface` stand-ins (`StreamManagerHandle`, `SunapiClientHandle`) | Player | Not started — see §4 above |

@@ -2,65 +2,326 @@
 
 # RTSP over WebSocket
 
-A TypeScript/ESM player for the `<rtsp-over-websocket>` custom element, plus a small demo server that transcodes a
-YouTube source to RTSP and bridges it over WebSocket so the player can consume it in a browser.
+**Watch a security camera in an ordinary web page.** No plug-in and no extra program for the viewer.
+
+Security cameras send live video in a format called RTSP. Web browsers cannot open RTSP. This project closes that
+gap in two parts:
+
+- **The player** (`src/player`) is an HTML tag, `<rtsp-over-websocket>`. Put it in a page, tell it where the camera
+  is, and it shows the video.
+- **The demo server** (`src/server`) lets you try the player **without owning a camera**. It turns a YouTube video
+  into a pretend camera.
+
+It helps to think of a parcel. The camera's video is the contents. Browsers refuse that kind of parcel at the door,
+but they do accept a WebSocket parcel. So the sender puts the camera parcel inside a WebSocket parcel, and the
+player unpacks it on arrival. That is all "RTSP over WebSocket" means.
+
+## Contents
+
+- [Words used in this document](#words-used-in-this-document)
+- [See it working](#see-it-working)
+- [How it works](#how-it-works): [architecture](#architecture-the-big-picture) ·
+  [flow](#flow-from-youtube-to-your-screen) · [sequence](#sequence-who-talks-to-whom-and-when) ·
+  [classes](#classes-who-does-what-inside-the-player) · [call stack](#call-stack-one-piece-of-video-step-by-step)
+- [Live session in detail](#live-session-in-detail)
+- [Using the `<rtsp-over-websocket>` element](#using-the-rtsp-over-websocket-element)
+- [Building](#building) · [Running the demo server](#running-the-demo-server) · [Running on Windows](#running-on-windows)
+- [Testing](#testing) · [Further documentation](#further-documentation)
+
+## Words used in this document
+
+You do not need any video background. These are the only special words the next sections use.
+
+| Word | Plain meaning |
+| --- | --- |
+| **RTSP** | The language cameras speak: "what do you have?", "get ready", "play", "stop". It is the remote control, not the video itself. |
+| **RTP** | The small numbered packets that carry the actual picture and sound. |
+| **WebSocket** | A two-way connection that web pages are allowed to open and keep open. |
+| **Codec** (H.264, H.265, AAC, ...) | A way of squeezing video or sound so it is small enough to send. |
+| **Transcode** | Unpack a video and squeeze it again in another codec or size. |
+| **Keyframe** | A complete picture. The frames between keyframes only say what changed, so a player must start from a keyframe. |
+| **Channel** | The number of one camera (or one demo session). Pages count from 1. The network messages count from 0. |
+| **Session** | One YouTube video that the demo server is currently turning into a camera stream. |
+| **Digest authentication** | A way to prove you know a password without sending the password itself. |
+| **Bridge** | The part that stands between the browser and the RTSP side and passes messages across. |
+
+## See it working
+
+These are real screenshots of the demo, taken on Windows on 2027-01-01 with version 1.1.27. The source is the
+YouTube video that the demo page suggests ("Big Buck Bunny"). Grey boxes cover the password fields.
+
+**1. Choose a video.** On the **Server** tab, paste a YouTube address and press **Check max resolution (Probe)**.
+The server asks YouTube what is available and shows the title, the length (9:57) and the largest size (4320p).
+
+![Server tab after probing a YouTube address: title, duration and maximum resolution are shown](docs/images/demo-1-probe.jpg)
+
+**2. Start the pretend camera.** Choose a resolution (480p here) and press **Start**. The status first says
+`starting`, then `live`. From now on this PC behaves like a camera on channel 1. The page shows
+`channel=0` in the status line because the network messages count from 0.
+
+![Server tab with a live session: H.264 at 480p with AAC sound](docs/images/demo-2-session-live.jpg)
+
+**3. Watch it.** Press **Fill Player tab connection info**, open the **Player** tab, press **Connect**, then
+**Play**. The panel on the right shows live measurements: an 854 x 480 picture, H.264 video, 24 frames per second,
+no dropped frames and a delay of about 0.37 seconds.
+
+![Player tab playing the stream, with the statistics panel](docs/images/demo-3-playing.jpg)
+
+> The Probe step sets the resolution to the largest one the video has. Lower it before you press **Start**: making
+> 8K video in real time is too much for most computers.
+
+## How it works
+
+Each picture below answers one question. Read them in order, or stop after the first two if you only want the
+general idea.
+
+### Architecture: the big picture
+
+*Question: what are the parts, and where does each one run?*
+
+```mermaid
+flowchart LR
+    subgraph Internet
+        YT["YouTube"]
+    end
+    subgraph PC["Your computer (demo only)"]
+        API["src/server<br/>REST API"]
+        YD["yt-dlp<br/>downloads"]
+        FF["ffmpeg<br/>converts"]
+        MTX["MediaMTX<br/>RTSP server :8554"]
+        BR["src/server<br/>bridge"]
+    end
+    CAM["Real camera or recorder<br/>(has its own bridge)"]
+    subgraph Browser["Web browser"]
+        PAGE["Demo page"]
+        PL["&lt;rtsp-over-websocket&gt;<br/>player"]
+    end
+
+    PAGE -->|"start / stop"| API
+    API -->|"starts"| YD
+    API -->|"starts"| FF
+    YT --> YD --> FF --> MTX --> BR
+    BR ==>|"WebSocket :4000"| PL
+    CAM ==>|"WebSocket"| PL
+```
+
+**How to read it.** Boxes are programs. Thin arrows are commands or video moving inside one computer. Thick arrows
+are the WebSocket connection to the browser.
+
+- The player has two possible sources, shown by the two thick arrows: a real camera or the demo server. It uses the
+  same messages for both and cannot tell them apart. That is why the demo is a fair test of the player.
+- `yt-dlp`, `ffmpeg` and `MediaMTX` are separate, well-known programs. They are **not** part of this repository and
+  you install them yourself.
+- The demo server starts `yt-dlp` and `ffmpeg` for each session. It never starts MediaMTX. The helper script
+  `scripts/ensure-mediamtx.js`, which `npm run start:server*` runs first, can start it for you.
+
+### Flow: from YouTube to your screen
+
+*Question: what happens to the video on its way, and what can stop it?*
+
+```mermaid
+flowchart TD
+    A["Paste a YouTube address"] --> B{"Can yt-dlp<br/>read it?"}
+    B -- "no" --> E1["Error 502 is shown"]
+    B -- "yes" --> C["Press Start"]
+    C --> D{"Is the channel free, and does<br/>ffmpeg know the codec?"}
+    D -- "no" --> E2["Error 409 or 422 is shown"]
+    D -- "yes" --> F["Status: starting<br/>download and convert"]
+    F --> G{"First converted frame<br/>within 20 seconds?"}
+    G -- "no" --> E3["Status: failed<br/>with the reason"]
+    G -- "yes" --> H["Status: live"]
+    H --> I["Player connects and<br/>answers the password question"]
+    I --> J["Bridge waits for a keyframe<br/>(at most 4 seconds)"]
+    J --> K["Player decodes and draws"]
+```
+
+**How to read it.** Start at the top and follow the arrows. A diamond is a yes/no question. Boxes named "Error" or
+"failed" are where the trip ends early.
+
+- A successful probe only proves that YouTube answered. The download itself can still be refused, and then the
+  session ends in `failed`. See [External tools](#external-tools-required-by-srcserver).
+- The wait for a keyframe applies to H.264 and H.265 only. Without it, a viewer who joins in the middle would
+  receive "what changed" frames without the picture they belong to. After 4 seconds the bridge lets everything
+  through anyway, so this step can never block the video for good.
+
+### Sequence: who talks to whom, and when
+
+*Question: what do the browser and the server say to each other after you press Play?*
+
+```mermaid
+sequenceDiagram
+    actor You
+    participant P as Player (browser)
+    participant B as Bridge (src/server)
+    participant M as MediaMTX
+
+    You->>P: Play
+    P->>B: open WebSocket /StreamingServer
+    P->>B: OPTIONS (what can you do?)
+    B-->>P: 401 (prove you know the password)
+    P->>B: OPTIONS + digest answer
+    B->>M: connect and pass it on
+    M-->>P: 200 OK
+    P->>B: DESCRIBE (what do you have?)
+    B->>M: pass on
+    M-->>P: 200 OK + list of video and sound tracks
+    loop once for each track
+        P->>B: SETUP (get this track ready)
+        B->>M: pass on
+        M-->>P: 200 OK
+    end
+    P->>B: PLAY
+    B->>M: pass on
+    M-->>P: 200 OK
+    loop until you press Stop
+        M-->>B: RTP packets
+        B-->>P: the same packets, from the first keyframe on
+        P->>You: picture and sound
+    end
+```
+
+**How to read it.** Time runs from top to bottom. Each column is one participant. A solid arrow is a request and a
+dashed arrow is an answer or data. MediaMTX's answers also travel through the bridge. They are drawn as one arrow to
+keep the picture small.
+
+- The first `401` is **normal**. The player cannot answer the password question before it has been asked. Only a
+  second `401` means the password is wrong.
+- After the password check, the bridge mostly copies messages. It changes the address in each request so that it
+  points at the right MediaMTX stream, and it holds back video until the first keyframe.
+- If the session was created without a user name and password, the `401` step is skipped.
+
+### Classes: who does what inside the player
+
+*Question: the player is one HTML tag, so what is behind it?*
+
+A class is a part of the program with one job, like a member of staff. This picture shows the main ones.
+
+```mermaid
+classDiagram
+    class RTSPOverWebSocket {
+        the HTML tag
+        play() pause() stop()
+    }
+    class StreamPlayer {
+        manager of one channel
+        control()
+    }
+    class RtspClient {
+        speaks RTSP
+        Connect() RtspResponseHandler()
+    }
+    class Transport {
+        owns the WebSocket
+        Connect() OnReceive()
+    }
+    class RtpClient {
+        sorts packets by track
+        sendSdpInfo() sendRtpData()
+    }
+    class RtpSession {
+        rebuilds frames
+        depacketize()
+    }
+    class MediaRouter {
+        picks a screen and a speaker
+        selectVideoPlayer()
+    }
+    class VideoPlayer {
+        draws the picture
+        onVideoData()
+    }
+    class AudioPlayerGxx {
+        plays the sound
+        BufferAudio()
+    }
+
+    RTSPOverWebSocket --> StreamPlayer : creates
+    StreamPlayer --> RtspClient : creates
+    StreamPlayer --> RtpClient : creates
+    StreamPlayer --> MediaRouter : creates
+    RtspClient --> Transport : creates
+    RtspClient --> RtpClient : hands packets to
+    RtpClient --> RtpSession : one per track
+    RtpSession --> MediaRouter : hands frames to
+    MediaRouter --> VideoPlayer : uses
+    MediaRouter --> AudioPlayerGxx : uses
+    RtpSession <|-- H264Session
+    RtpSession <|-- AACSession
+    VideoPlayer <|-- VideoTagPlayer
+    VideoPlayer <|-- CanvasTagPlayer
+```
+
+**How to read it.** In each box the name is on top, then the job in plain words, then a few real method names. A
+plain arrow means "creates" or "uses". A hollow triangle means "is a kind of": `H264Session` is a kind of
+`RtpSession`.
+
+- Only the top class is meant to be used by your own page. Everything below it is internal.
+- There is one kind of `RtpSession` for each codec. Only two of them are drawn. The full list is in
+  [src/player/README.md](src/player/README.md).
+- There are two ways to draw. `VideoTagPlayer` feeds the browser's own `<video>` element. `CanvasTagPlayer` decodes
+  the video itself and paints each frame on a canvas. `MediaRouter` chooses when the first keyframe arrives.
+- `AudioPlayerGxx` plays the sound in canvas mode. In `<video>` mode the browser plays picture and sound together.
+
+### Call stack: one piece of video, step by step
+
+*Question: when a packet arrives, which functions run, and in which order?*
+
+A call stack is a chain of "A asks B, B asks C". This is the chain for one H.264 packet in the demo above.
+
+```mermaid
+flowchart TD
+    W["Browser: WebSocket message arrives"]
+    W --> T["Transport.OnReceive()<br/>cuts the message into packets"]
+    T --> R["RtspClient.RtpDataHandler()<br/>notes that the stream is alive"]
+    R --> C["RtpClient.sendRtpData()<br/>finds the track by its number"]
+    C --> H["H264Session.depacketize()<br/>collects packets until the frame is complete"]
+    H --> M["MediaRouter.onVideoData() → handleVideoData()<br/>first keyframe: selectVideoPlayer()"]
+    M --> V["VideoTagPlayer.onVideoData()<br/>→ ingestVideoSample() → createVideoSample()"]
+    V --> S["VideoTagPlayer.createVideoSegment()<br/>wraps frames as a small MP4 piece"]
+    S --> A["appendSegmentToSourceBuffer()<br/>→ SourceBuffer.appendBuffer()"]
+    A --> X["Browser decodes and shows the picture"]
+```
+
+**How to read it.** The top box happens first and each box calls the one below it. The first line is the real
+function name, so you can search for it in the code. The second line says what it does.
+
+- One frame is usually split over many packets. `depacketize()` keeps the pieces and only calls the next function
+  when the last piece has arrived.
+- The first and last boxes belong to the browser. Everything between them is this project.
+- If nothing appears on screen, this is also the order in which to look for the problem. The
+  [debug logging](#debug-logging) feature can print most of these steps.
+
+More diagrams with the same kind of explanation:
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (whole system), [docs/DESIGN.md](docs/DESIGN.md) (server internals) and
+[docs/player/README.md](docs/player/README.md) (player internals).
 
 ## Repository layout
 
 ```
-src/player/    Player library (TypeScript, built with Vite) — the <rtsp-over-websocket> custom element
+src/player/    Player library (TypeScript, built with Vite): the <rtsp-over-websocket> custom element
                 and its supporting network/media/decoder/worker code.
 src/server/    Demo server: REST API + RTSP-over-WebSocket bridge (YouTube -> ffmpeg -> MediaMTX -> RTSP -> WS).
-src/index.html Vanilla-JS demo page (Player / Server / Test tabs) — built into dist/index.html.
-scripts/       Standalone helper scripts (static file server, stop-server).
+src/index.html Vanilla-JS demo page (Player / Server / Test / React / RTSP URL tabs), copied to dist/index.html.
+scripts/       Helper scripts: start or stop external tools, standalone static file server.
+docs/          Technical documents and images.
 ```
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for a deeper look at the structure, data flow, and diagrams.
+## Live session in detail
 
-## Pipeline: YouTube → ffmpeg → MediaMTX → Player
+This section is for developers. It repeats the trip above with exact names, numbers and status codes.
 
-`src/server` exists so the player can be exercised without a real RTSP camera. It turns a YouTube URL into a live
-RTSP source and bridges that back out over the same RTSP-over-WebSocket wire protocol a real camera would speak:
-
-```
-YouTube URL
-   │  yt-dlp (download, stdout pipe: video+audio, DASH-muxed)
-   ▼
-yt-dlp stdout ──pipe──▶ ffmpeg (transcode to the requested video/audio codec + resolution)
-   │  ffmpeg -f rtsp (TCP), rtsp://127.0.0.1:8554/<sessionId>
-   ▼
-MediaMTX (RTSP server, :8554 publish / :8554 read, :9997 API)
-   │  RTSP (TCP), relayed 1:1 by src/server's own bridge
-   ▼
-src/server/rtspOverWebSocket/server.ts (WS ⇄ RTSP bridge, digest auth, keyframe gating)
-   │  RTSP-over-WebSocket (ws:// or wss://, interleaved framing, RFC 7826 §10.12)
-   ▼
-<rtsp-over-websocket> custom element (src/player) — decode + render in the browser
-```
-
-Each stage is a separate OS process/service `src/server` coordinates but does not itself implement: `yt-dlp` and
-`ffmpeg` are spawned per session (`services/transcodeSession.ts`), MediaMTX is a standalone binary `src/server`
-only connects to (never spawns — see "External tools required by src/server" below), and the bridge is the one
-piece of custom RTSP/WebSocket protocol code in this repo (`src/server/rtspOverWebSocket/`). The player at the far
-end doesn't know or care that the "camera" it's talking to is actually this pipeline — it speaks the identical
-RTSP-over-WebSocket protocol it would use against a real device.
-
-The `yt-dlp` stage isn't a single hop, either — for most modern videos it also needs a `deno` JS runtime (solves
-YouTube's signature/"n" challenge) and a reachable PO Token provider (`bgutil-ytdlp-pot-provider`), both external
-to this pipeline diagram — see "External tools required by src/server" below for setup, and
-[docs/DESIGN.md](docs/DESIGN.md#13-transcode-pipeline-transcodesessionts) for the full pre-flight-check and
-PO-Token-request sequence diagram.
-
-## Server ↔ Player: live-session flow
-
-End-to-end walkthrough of what happens between the demo page's Server and Player tabs, in order:
+`yt-dlp` and `ffmpeg` are started once per session (`services/transcodeSession.ts`). The bridge
+(`src/server/rtspOverWebSocket/`) is the only RTSP/WebSocket protocol code on the server side of this repository.
 
 1. **Probe** — `GET /api/youtube/probe?url=...` runs `yt-dlp -j` against the URL and returns title, duration, and
    the resolutions/codecs actually available in the source.
 2. **Create session** — `POST /api/sessions` (video/audio codec, resolution, audio bitrate, RTSP-over-WebSocket
    username/password, optional channel) validates the request, assigns a channel if none was given, and returns
-   `201` with the new session (`status: "starting"`) immediately — `yt-dlp`/`ffmpeg` are then spawned
-   asynchronously in the background. `username`/`password` may both be left as empty strings to start the session
+   `201` with the new session (`status: "starting"`). It answers after a second `yt-dlp` probe but before any
+   video is converted — `yt-dlp`/`ffmpeg` are then spawned asynchronously in the background. Errors at this point:
+   `400` (bad input), `409` (channel in use), `422` (no `ffmpeg` encoder for the codec), `502` (probe failed).
+   An optional `bFrames: false` (H.264/H.265 only, default `true`) makes `ffmpeg` send a camera-like stream
+   without B-frames. `username`/`password` may both be left as empty strings to start the session
    with **no RTSP Digest auth at all** — the demo page's Server tab exposes this as the "Use" toggle next to
    Session Username (on by default); one empty and the other non-empty is rejected. There is no partial-auth state.
    An optional `digestAlgorithm` (`'MD5'` default, or `'SHA-256'`) picks which algorithm the bridge challenges
@@ -73,7 +334,8 @@ End-to-end walkthrough of what happens between the demo page's Server and Player
    `frame=` line in `ffmpeg`'s stderr flips the session to `status: "live"`; no output within 20s (or a process
    exit/crash) flips it to `"failed"` instead.
 4. **Player connects** — the `<rtsp-over-websocket>` element opens `ws(s)://<host>:<port>/StreamingServer` and
-   sends an RTSP `DESCRIBE` whose URI embeds the channel number (`channel` attribute, 1-based in markup, 0-based on
+   sends an RTSP `OPTIONS` (the first request on every new connection; `DESCRIBE`, `SETUP` and `PLAY` follow in that
+   order) whose URI embeds the channel number (`channel` attribute, 1-based in markup, 0-based on
    the wire). The bridge reads that channel, looks up the matching session, and challenges with RTSP Digest
    (`401` + nonce, plus an unquoted `algorithm=SHA-256` per RFC 7616 §3.3 if the session's `digestAlgorithm` was
    set to `'SHA-256'`) using **that session's own username/password** — not real camera credentials — unless the
@@ -82,15 +344,22 @@ End-to-end walkthrough of what happens between the demo page's Server and Player
    only ever answers a challenge reactively (RtspClient's digest header stays empty until a `401` asks for one), so
    a session with no auth "just connects" with those attributes left unset.
 5. **Relay + keyframe gate** — once authenticated, the bridge opens its own RTSP/TCP connection to MediaMTX and
-   relays `DESCRIBE`/`SETUP`/`PLAY` and the resulting interleaved RTP/RTCP frames 1:1 back over the WebSocket. For
+   relays `OPTIONS`/`DESCRIBE`/`SETUP`/`PLAY` and the resulting interleaved RTP/RTCP frames 1:1 back over the WebSocket. For
    H.264/H.265 video it also holds back non-keyframe slices until the first IDR (or a 4s timeout) so a viewer
-   joining mid-GOP doesn't try to decode without SPS/PPS.
+   joining mid-GOP doesn't try to decode without SPS/PPS. Before connecting, the bridge waits up to 15s for a
+   session that is still `starting`; if it never goes `live`, the WebSocket closes with code `1011`.
 6. **Playback** — the player demuxes interleaved frames by RTP payload type into per-codec sessions, decodes, and
    renders to canvas/video — the same code path as a real camera stream (see
    [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)'s "Playing a stream" sequence diagram).
-7. **Teardown** — `DELETE /api/sessions/:id` stops `ffmpeg`/`yt-dlp` and removes the session; an already-
+7. **Teardown** — `DELETE /api/sessions/:id` stops `ffmpeg`/`yt-dlp` and removes the session (when the video simply
+   ends, the session stays in the list as `stopped`); an already-
    `stopped`/`failed` session doesn't block its channel from being reused by a later `POST /api/sessions`, but a
    `starting`/`live` one does (`409 Conflict`) until stopped or reused explicitly.
+
+The `yt-dlp` stage has helpers of its own. For most modern videos it also needs a `deno` JS runtime (solves YouTube's
+signature/"n" challenge) and a reachable PO Token provider (`bgutil-ytdlp-pot-provider`). Both are external — see
+[External tools](#external-tools-required-by-srcserver) for setup, and
+[docs/DESIGN.md](docs/DESIGN.md#13-transcode-pipeline-transcodesessionts) for the exact check.
 
 See [docs/DESIGN.md](docs/DESIGN.md) for the underlying state machines (session status, keyframe gate) and full
 sequence diagrams.
@@ -130,7 +399,7 @@ Recognized keys:
 | --- | --- |
 | `mediaSession`, `network`, `listen`, `video`, `backup` | `true` enables every component in that group; a string array (e.g. `["RtspClient"]`) enables only the named classes |
 | `"*"` | `true` enables every component in every group |
-| `level` | see below — the log-level threshold, default `"info"` |
+| `level` | see below — the log-level threshold, default `"warning"` |
 
 `vendor/` has no `debug` group — it's plain functions and minified vendor glue, nothing to gate. A component
 not named anywhere in the JSON never logs, regardless of `level`.
@@ -254,7 +523,8 @@ attribute itself.
 
 | Doc | Covers |
 | --- | --- |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Repository structure, module layering, high-level data-flow diagrams |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | The whole system: repository structure, layers, flows, class and call-stack diagrams, each explained |
+| [docs/player/README.md](docs/player/README.md) | Player internals, class by class |
 | [docs/MRD.md](docs/MRD.md) | Why this project exists — problem statement, target use cases, goals |
 | [docs/PRD.md](docs/PRD.md) | Product-level requirements for the Player and the demo Server |
 | [docs/SRS.md](docs/SRS.md) | Detailed functional/non-functional requirements, REST + WebSocket protocol contracts |
@@ -350,12 +620,20 @@ el.play();
 // el.pause() / el.stop() / el.seeking(...) / etc. — see docs/player/01-elements-interface-exceptions.md
 ```
 
-`error`/`statechange` above are two of **33 events** the element can dispatch (`meta`, `waiting`,
+`error`/`statechange` above are two of **37 events** the element can dispatch (`meta`, `waiting`,
 `capture`, `statistics`, every `change*` attribute-change notification, ...) — see
 [docs/player/01-elements-interface-exceptions.md](docs/player/01-elements-interface-exceptions.md)'s
-`RTSPOverWebSocket` section (`dispatch()`) for the full list and each event's `detail` shape (the
-React wrapper's `RTSPOverWebSocketEventListeners` type in that same doc's `react/Constant.ts` section
-names all 33 one-for-one, if a quick reference is easier to scan than the class doc itself).
+`RTSPOverWebSocket` section (`dispatch()`) for each event's `detail` shape. The React wrapper's
+`RTSPOverWebSocketEventListeners` type (`src/player/react/Constant.ts`) names 34 of them; `changefisheyedewarp`,
+`earlyfiredetectionshow` and `motiondetectionshow` have no React listener and must be added with
+`addEventListener()`.
+
+### Choosing how the picture is drawn
+
+Leave this alone unless you have a reason: the player picks by itself. To force it, set `type` to `video` (the
+browser's own `<video>` element), `canvas`, or `auto`. The `type` **attribute** is only read once, when the element is
+added to the page, because it is not one of the observed attributes. To change it later, set the **property**
+(`el.type = 'canvas'`) and start playback again. VP8, VP9 and AV1 streams currently ignore this setting.
 
 ### Handling a 401 (credentials required / rejected)
 
@@ -404,7 +682,10 @@ npm run start:server:https   # https only (REST + wss://.../StreamingServer on p
 npm run stop:server          # stops whatever is listening on those ports
 ```
 
-Each `start:server*` script runs `scripts/ensure-mediamtx.js` first: if nothing is already reachable on
+Each `start:server*` script first stops an earlier copy of the server, then runs three checks
+(`scripts/ensure-mediamtx.js`, `ensure-yt-dlp.js`, `ensure-bgutil-pot-provider.js`), then builds and starts the
+server. `ensure-yt-dlp.js` downloads the latest `yt-dlp` to `~/.local/bin/yt-dlp` if that file does not exist yet, and
+the server prefers that copy over the one on `PATH`. `ensure-mediamtx.js` works like this: if nothing is already reachable on
 `127.0.0.1:8554`, it starts `mediamtx` (binary resolved from `MEDIAMTX_BIN`, PATH, or `/opt/mediamtx/mediamtx`;
 config from `MEDIAMTX_CONFIG` or `/opt/mediamtx/mediamtx.yml` if present) and records its pid, so `npm run
 stop:server` can later stop that same instance. If MediaMTX is *already* reachable — started manually, or an
@@ -419,6 +700,14 @@ also doubles as the place to override any other `src/server`/`scripts/ensure-med
 paths, `MEDIAMTX_BIN`/`MEDIAMTX_CONFIG`, ...) — see `.env.example` for the full list. `.env` itself is
 machine-specific and gitignored; `.env.example` stays tracked as the template.
 
+HTTPS needs a certificate in `certs/`. If there is none, `start:server:https` stops with an error. Run
+`npm run start:player` once: it creates a self-signed certificate that the server then uses too. (The server's own
+error message names this script `serve:player`; that script does not exist.)
+
+**Who can connect.** The server listens on all network interfaces, its REST API has no login, and CORS is open.
+Anyone on the same network can reach it unless a firewall blocks the port. It is a demo tool: do not expose it to the
+internet.
+
 Once running, open `http://localhost:4000/` (or `https://localhost:4001/`) — the server serves the demo page
 directly. The Player tab connects to any `<rtsp-over-websocket>`-compatible device; the Server tab drives the
 YouTube-transcode demo pipeline end to end.
@@ -426,10 +715,29 @@ YouTube-transcode demo pipeline end to end.
 `npm run start:player` (`scripts/serve-dist.js`) is an optional standalone static file server for `dist/` on its own
 ports (4010/4011) — not required now that `src/server` serves the demo page itself.
 
+### Running on Windows
+
+The `npm run start:server*` and `stop:server` scripts are written for Linux. They call `which`, `lsof` and `sleep`,
+and `ensure-yt-dlp.js` saves the Unix build of `yt-dlp`, which Windows cannot run but the server would then prefer.
+`build:demo` also uses `mkdir -p` and `cp`. On Windows, start the server directly instead. These steps were checked
+on Windows with Node.js 24 on 2027-01-01:
+
+1. Build on Linux or in WSL (`npm install`, `npm run build:player`, `npm run build:server`) and copy `dist/` into the
+   Windows folder.
+2. Put the Windows versions of `ffmpeg.exe`, `yt-dlp.exe` and `mediamtx.exe` in one folder and add it to `PATH`.
+   Make sure there is no `%USERPROFILE%\.local\bin\yt-dlp` left over from the Linux script.
+3. Run `npm install` in the Windows folder.
+4. In one window, start MediaMTX from its own folder, so that it finds its `mediamtx.yml`: `mediamtx`
+5. In a second window, in this repository: `node dist\server\index.js --http`
+6. Open `http://127.0.0.1:4000/`. Press `Ctrl+C` in both windows to stop.
+
+Without `deno` and the PO Token provider described below, some videos fail with `403`. The video in the screenshots
+above worked without them.
+
 ### External tools required by src/server
 
-The demo server does not install or run ffmpeg/yt-dlp/MediaMTX itself — all three must already be installed and
-running for a session to make it all the way to `live`. (Ubuntu/Debian, sudo required.)
+The server process itself does not install ffmpeg/yt-dlp/MediaMTX. All three must be available for a session to make
+it all the way to `live`. (The commands below are for Ubuntu/Debian and need sudo.)
 
 **ffmpeg** — used for transcoding.
 
@@ -586,9 +894,16 @@ npm run test:player         # vitest run (src/player)
 npm run test:player:watch   # vitest watch mode
 ```
 
-Most of `src/player`'s test suite consists of parity tests that diff the new TypeScript port against the original
-legacy player's source, loaded from a `legacy-player` git submodule at the repo root. That submodule isn't checked
-out in every environment — tests that depend on it will fail with `ENOENT` until it's present.
+The suite has 29 test files. On 2027-01-01, at version 1.1.27, 28 passed and 1 was skipped (293 tests passed, 2
+skipped). The skipped file is the live-device test described below. The server has no automated tests;
+[docs/test-script.md](docs/test-script.md) has the manual steps.
+
+The demo page's **Test** tab runs 37 more checks in the browser. In the same version 36 pass. The failing one ("throws
+only when the value is strictly undefined", group "GMT loose validation") still expects an older rule, while the code
+now accepts `undefined` and uses `0`. It does not affect playback.
+
+Older documents mention "parity tests" against a `legacy-player` submodule. Neither the submodule nor those tests are
+part of this repository today.
 
 ### Live-device smoke test (manual/local only)
 

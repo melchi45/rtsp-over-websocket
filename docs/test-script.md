@@ -2,7 +2,7 @@
 
 *Concrete, runnable procedures for executing the manual cases in [TC.md](TC.md).*
 
-**Version:** 1.1.0 · **Author:** Youngho Kim
+**Version:** 1.1.27 · **Author:** Youngho Kim
 
 **History**
 
@@ -12,6 +12,7 @@
 | 2026-08-11 | Add AV1/VP8/VP9 + WebCodecs decode support, per-class player docs, server lifecycle/config improvements, and fix SUNAPI protocol clobbering on non-http(s) hosts |
 | 2026-08-26 | Added Title/Abstract/Version/Author/History metadata header |
 | 2026-08-26 | Note `mp4Generator.test.ts` coverage in §1; add an optional fMP4 container check to §3 step 6 |
+| 2027-01-01 | Checked against the code: test counts, demo page tabs, the known Test tab failure, and AV1 output (works with ffmpeg 9.0). |
 
 ---
 
@@ -36,13 +37,11 @@ curl -sS 127.0.0.1:9997/v3/paths/list | head -c 200   # any JSON response (even 
 ## 1. Automated test suite
 
 ```
-npm run test:player        # vitest run — covers TC-PLY-* and the legacyHostInterface contract cases
+npm run test:player        # vitest run — 29 files; see TC.md's Coverage column for what they cover
 ```
 
-Expected: all suites pass. Two known non-regressions, per `CLAUDE.md`:
+Expected: 28 files pass and 1 is skipped (the live-device test, version 1.1.27). One known non-regression, per `CLAUDE.md`:
 
-- Any suite under a legacy-parity path failing with `ENOENT` means the `legacy-player` git submodule isn't checked
-  out (`git submodule update --init` if you have access to it) — not a real regression.
 - A `tsc`/`vite`/`vitest` failure whose error path points *into* `node_modules/.bin/` (not a real source file)
   means a `.bin` shim is a plain-copy instead of a symlink in this environment — see `CLAUDE.md`'s "Environment
   gotchas" for the fix.
@@ -78,7 +77,7 @@ this exact flow — otherwise, or to verify by hand, follow these steps:
    stop and fix MediaMTX first (TC-SRV-041 will otherwise fire for every session).
 
 2. **Open the demo page:** `http://127.0.0.1:4000/` in a browser. You should land on the **Player** tab with
-   **Server** and **Test** tabs alongside it.
+   **Server**, **Test**, **React** and **RTSP URL** tabs alongside it.
 
 3. **Probe a source (TC-SRV-002):** Switch to the **Server** tab, paste a public YouTube URL, click
    **Check max resolution (Probe)**. Expect a title/duration/max-resolution summary to appear within a few
@@ -122,10 +121,9 @@ this exact flow — otherwise, or to verify by hand, follow these steps:
 1. With the server still running from §3 (or restarted via §3 step 1), open the demo page and click the **Test**
    tab.
 2. Run the suite (page auto-runs on tab open, or via an on-page "Run" control if present).
-3. Expect all 37 contract cases to report pass — this is the same logical suite as
-   `custom/RTSPOverWebSocket.test.ts`, run against the real built bundle in a real browser instead of `jsdom`, so a
-   pass here that disagrees with a `vitest` failure (or vice versa) usually points at a build-output problem
-   (stale `dist/`) rather than a source regression — rerun `npm run build:player` first if you see a mismatch.
+3. Expect 36 of the 37 contract cases to pass at version 1.1.27. The known failure is "GMT loose validation › throws
+   only when the value is strictly undefined": the check expects an older rule (see the README's "Testing"). Any other
+   failure is new. Rerun `npm run build:player` first, because the page tests the built file, not the source.
 
 ## 5. Negative / failure-path scripts
 
@@ -148,12 +146,9 @@ curl -sS -X POST http://127.0.0.1:4000/api/sessions \
        "username":"u","password":"p"}'
 # expect 422 if this ffmpeg build has no AV1 *encoder* — cross-check against GET /api/capabilities first.
 # NOTE: an ffmpeg build can have the encoder (libaom-av1/libsvtav1 etc., so this returns 201 not 422)
-# yet still be unable to *publish* AV1 over RTSP — as of ffmpeg 7.1.1 (the newest tested), its RTP
-# muxer has no a=rtpmap entry for AV1 at all (confirmed: H264/H265/VP8/VP9/JPEG/opus all have one,
-# AV1 doesn't), so the session reaches status: "failed" a few seconds later instead, with a "Server
-# returned 400 Bad Request" / "clock rate not found" error attached. That's TC-SRV-041-shaped (async
-# failure), not this 422 case. This is NOT a version threshold — don't expect a newer ffmpeg to fix
-# it without actually testing (an earlier "needs ffmpeg 6.0+" guess here was wrong, see MEMORY.md).
+# yet still be unable to *publish* AV1 over RTSP: ffmpeg 4.4.2 and 7.1.1 have no a=rtpmap entry for AV1,
+# so the session reaches status: "failed" a few seconds later with "Server returned 400 Bad Request".
+# That's TC-SRV-041-shaped (async failure), not this 422 case. ffmpeg 9.0 can publish AV1.
 # See docs/DESIGN.md §1.3 and CLAUDE.md's environment gotchas for the full explanation.
 ```
 
@@ -173,7 +168,7 @@ with no session (expect a `404` RTSP response then close `1008`).
 
 ## 6. Regression checklist before merging a change here
 
-1. `npm run test:player` — all green (or only the documented `ENOENT`/`.bin` environment failures).
+1. `npm run test:player` — all green (or only the documented `.bin` environment failure).
 2. `npm run build:player && npm run build:server` — both succeed with no `tsc` errors.
 3. Section 3 (end-to-end smoke) — at least once per change touching `src/server` or the player's network/mediaSession
    layers.

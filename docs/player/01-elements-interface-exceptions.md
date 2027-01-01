@@ -71,6 +71,7 @@
 | 2026-12-15 | Added the fisheye **Dewarp** context-menu group: `RTSPOverWebSocket.fisheye` (lens: `{ fov, projection, mount, circle }`) shows it, `fisheyeDewarpMode` selects a layout (Original/Dewarp/Panorama/Double Panorama/Quad/Rotate/Hemisphere/1O+3R/1O+8R/4R), `changefisheyedewarp` reports changes. Drawn by the new `FisheyeDewarpView` (WebGL1, one fragment shader, no three.js) from the DOM-free math in `fisheyeDewarp.ts` (vitest-covered, including a proof that no view is a mirror image). `Fisheye3D`/`Fisheye3DMulti` are unchanged. |
 | 2026-12-22 | REQ-PLY-149 / issue #6: the document `keyup` handler acts only on F11 when this player is involved (fullscreen or focused) and the key was not handled or typed into a field — Escape is no longer handled; `fullscreen` getter/setter follow `document.fullscreenElement`; `exitHandler()` reacts only to this element's own change; `toggleFullScreen()` uses the standard API (`util/fullscreen.ts`). REQ-PLY-150 / issue #7: `stop()` suspends timestamp handling until `play()`/PLAYING (`_timestampsSuspended`), so late frames cannot refill `_localTimestamp`. |
 | 2026-12-31 | REQ-PLY-156: `onRTSPOverWebSocketRecv()` dispatches the received data; the statistics panel's Total is no longer a sum of totals. |
+| 2027-01-01 | Event count corrected: the element dispatches 37 event names, of which the React wrapper covers 34. Fixed diagrams that did not render. |
 
 ---
 
@@ -692,7 +693,7 @@ their exact location rather than fixed silently (file header comment,
   on the hot per-frame timestamp-event path, so unlike the playback-control methods below it does
   **not** throw when `GMT` is somehow unset; it just always trusts `this.GMT`.
 - `onRTSPOverWebSocketStep(step)` (`:4075-4111`) — the `'step'` player callback, fired by
-  `MediaSession/MediaRouter.ts`'s `stepRequestCallback`: on the *first* `forward()`/`backward()`
+  `mediaSession/MediaRouter.ts`'s `stepRequestCallback`: on the *first* `forward()`/`backward()`
   click on a device, via `stepRequest()`'s fallback (before its own local frame buffer is primed,
   see `forward()`/`backward()` above) — **and, correcting this doc's own prior wording, also on
   every *later* click within an already-active step sequence whose local buffer has simply run dry
@@ -1504,8 +1505,9 @@ event-forwarding contract between `Player.tsx` and its consumers, at the user's 
   shared `RTSPOverWebSocketEventBase { channelId?, elementId? }` (the two fields `dispatch()` itself
   always adds when available).
 - `RTSPOverWebSocketEventListeners` — one optional callback per event `RTSPOverWebSocket.ts` can
-  dispatch, **33 in total** (every `this.dispatch('name', ...)` call site in that file has exactly
-  one matching `onXxx` here: `onError`, `onMeta`, `onResize`, `onStateChange`, `onTimestamp`,
+  dispatch, **34 in total**. The element dispatches 37 event names; `changefisheyedewarp`,
+  `earlyfiredetectionshow` and `motiondetectionshow` were added later and have no `onXxx` here, so a
+  React page must use `addEventListener()` for them. The 34 ( `onError`, `onMeta`, `onResize`, `onStateChange`, `onTimestamp`,
   `onCapture`, `onStatistics`, `onBackupStateChange`, `onPlayerModeChanged`, `onInstantPlayback`,
   `onWaiting`, `onMetaImage`, `onUsernameChanged`, `onDeviceTypeChanged`,
   `onProfileNumberChanged`, `onProfileNameChanged`, `onChannelNumberChanged`, `onHostnameChanged`,
@@ -1583,7 +1585,7 @@ login, which can only fail with nothing to authenticate with).
   `autoplay={props.device.autoplay ? '' : undefined}` — the bare-flag idiom, since `autoplay` has
   no property setter and *is* read via `getAttribute`), letting `RTSPOverWebSocket.ts`'s own
   `connectedCallback()`/`updateSunapiManager()` drive the connection instead. Then registers **one
-  native listener per event `RTSPOverWebSocket.ts` can dispatch — all 33** (`error`, `meta`,
+  native listener for each of the 34 events that have an `onXxx` callback** (`error`, `meta`,
   `resize`, `statechange`, `timestamp`, `capture`, `statistics`, `backupstatechange`,
   `changeplayermode`, `instantplayback`, `waiting`, `metaImage`, `changeusername`,
   `changedevicetype`, `changeprofilenumber`, `changeprofile`, `changechannel`, `changehostname`,
@@ -1622,23 +1624,23 @@ sequenceDiagram
     participant App
     participant Player as Player.tsx (forwardRef)
     participant Sunapi as SunapiManager
-    participant El as &lt;rtsp-over-websocket&gt;
+    participant El as rtsp-over-websocket
 
     App->>Player: <Player ref device={IDevice} listeners={...} />
     Player->>Player: render <rtsp-over-websocket id=... hostname=... .../>
     Player->>Player: useEffect: document.getElementById(device.id)
-    Player->>Sunapi: connectSunapi(): new SunapiManager(); init(deviceInfo)
+    Player->>Sunapi: connectSunapi(): new SunapiManager(), init(deviceInfo)
     Sunapi-->>Player: resolves (login OK)
-    Player->>El: el.password = password; el.sunapiClient = sunapiManager.sunapiClient
+    Player->>El: el.password = password, el.sunapiClient = sunapiManager.sunapiClient
     Player->>El: el.play()  (if device.autoplay)
-    Player->>El: addEventListener(all 33 dispatch names, handler)
+    Player->>El: addEventListener(34 event names, handler)
     El-->>Player: 'error' CustomEvent, detail.error = 0x0403/0x0206
     Player-->>App: listeners.onError(detail)
     App->>App: recognizes 0x0403/0x0206, collects credentials
     App->>Player: ref.current.retryAuthentication(username, password)
     Player->>Sunapi: connectSunapi(username, password, true)
     Sunapi-->>Player: resolves (login OK)
-    Player->>El: el.password = password; el.sunapiClient = ...; el.play()
+    Player->>El: el.password = password, el.sunapiClient = ..., el.play()
     Note over Player,El: unmount
     Player->>El: el.stop() (if isplay)
     Player->>Sunapi: sunapiManager.dettach()

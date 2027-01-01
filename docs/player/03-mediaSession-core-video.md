@@ -28,6 +28,7 @@ player-facing hub (`MediaRouter`), the SUNAPI-metadata parser, and the video cod
 | 2026-09-04 | Live-refresh: reported directly by the user, a `debug` config change made *during* an already-running stream had no visible effect — `MediaRouter.set debug()` and `RtpClient.set debug()` used to only apply to instances constructed *after* the setter ran. Both now also re-apply to whatever they're already holding: `MediaRouter` re-pushes to `_videoPlayer` (recomputing `'VideoTagPlayer'`/`'CanvasTagPlayer'` from its own `tagMode`, same as the original wiring), `audioPlayer`, `audioTalker`, `backupProvider`, `metaDataParser` if any already exist; `RtpClient` iterates every session already in `sessionArray` plus `audioTalkSession`, calling `session.setDebugConfig(config, session.debugComponentName)` — a new public `debugComponentName` field on `Session.ts` (set inside `setDebugConfig()` itself) that remembers the literal name a session was last configured with, so `RtpClient` doesn't need its own parallel bookkeeping of which name belongs to which already-constructed session. See `01-elements-interface-exceptions.md`'s matching History entry (the full chain starts at `RTSPOverWebSocket.ts`) and `MEMORY.md` for the complete per-class breakdown, including the two further hops handled in `05-video-tag-player.md`/`11-canvas-tag-player.md`/`06-listen-audio.md`. |
 | 2026-09-08 | Memory-leak audit (`transport`/`mediaSession` first, per direct user request): fixed `MediaRouter.terminate()` never clearing the `minimapUpdateTimer` `setInterval` or closing an in-progress `backupProvider`, and `Session.removeEventListener()` silently no-op-ing for `'rtcp'`/`'waiting'`. See this file's `terminate()`/`addEventListener`/`removeEventListener` Method Analysis entries above, `02-network.md`'s matching `clearTransport()` entry (same audit, the `Transport` self-reconnect leak), and `MEMORY.md`. |
 | 2026-09-08 | `AudioPlayerLike` gained an optional `audioEncoderMode?: string` field, and `createAudioPlayer()`/`set audioEncoderMode()` now push the `audioencodermode` attribute's value into it — extending that attribute from encode-only (`WebCodecsAudioEncoder`, talk-back) to also selecting the AAC **decode** tier in canvas-tag mode. Requested directly by the user, whose motivation was `vendor/ffmpegAAC.decoder.js`'s fixed 160MiB asm.js heap. See `createAudioPlayer`'s own bullet below, and `06-listen-audio.md`'s new `AACWebCodecsAudioDecoder` section for the decoder this selects. |
+| 2027-01-01 | Fixed a diagram that did not render (a `;` or `{}` inside a Mermaid label). |
 
 ---
 
@@ -368,7 +369,7 @@ sequenceDiagram
     RtspC->>RPC: sendSdpInfo(SDPinfo[])
     RPC->>RPC: switch(entry.codecName) -> new H264Session()/H265Session()/VP8Session()/VP9Session()/AV1Session()/MjpegSession()/...
     RPC->>Sess: session.init(), setFramerate()
-    RPC->>RPC: sessionArray[RtpInterlevedID] = rtpSession; sessionArray[RtcpInterlevedID] = rtcpSession
+    RPC->>RPC: sessionArray[RtpInterlevedID] = rtpSession, sessionArray[RtcpInterlevedID] = rtcpSession
 
     Note over RtspC,RPC: streaming begins
     RtspC->>RPC: sendRtpData(rtspinterleave, rtpheader, rtpPacketArray)
@@ -1431,7 +1432,7 @@ sequenceDiagram
 
     MR->>PBM: sendToBufferManager(...) -> push(bufferInfo)  [conceptually, via CanvasTagPlayer]
     PBM->>VBL: push(frameData, width, height, ..., timeStamp)
-    VBL->>VBL: length++; if length >= buffering -> bufferFullCallback()
+    VBL->>VBL: length++, if length >= buffering -> bufferFullCallback()
     VBL-->>PBM: fullCallback() -> bufferStatus.full()
     PBM->>State: push()
     State-->>PBM: change(nextState) [InitState->PlayState on first push]

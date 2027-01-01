@@ -3,7 +3,7 @@
 *Detailed, testable requirements for the Player and Server, with requirement IDs referenced from [TC.md](TC.md)'s
 test cases.*
 
-**Version:** 1.1.23 · **Author:** Youngho Kim
+**Version:** 1.1.27 · **Author:** Youngho Kim
 
 **History**
 
@@ -46,6 +46,7 @@ test cases.*
 | 2026-09-15 | Added REQ-PLY-129 — real bug fix, reported directly by the user right after REQ-PLY-127 shipped: "Difference" (and "Coordinate"/"ONVIF Event") switches kept showing "On" after `stop()`, even though `stop()` already force-hid their overlays, since nothing reset the switch itself. `stop()` now also resets `onvifOverlaySwitch`/the "Coordinate" switch/the "Difference" switch to Off (same fix shape as REQ-PLY-125's "Smoke"/"Early Fire Detection" switches). See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
 | 2026-09-15 | Added REQ-PLY-130/REQ-PLY-131, requested directly by the user: the flat "ONVIF Event" toggle is now always folded into the "Onvif Event" submenu-trigger group as a renamed "Object Detection" row (REQ-PLY-130, for every channel, superseding REQ-PLY-121's own capability gating between the two shapes), and a new, uncapability-gated "Motion Detection" row (REQ-PLY-131) draws "Motion Detection N" labels at the bottom of the video plus a blinking border around it, driven by two real ONVIF Event shapes (`tns1:VideoAnalytics/tnssamsung:MotionDetection`'s `Motion` SimpleItem and `tns1:VideoSource/MotionAlarm`'s `State` SimpleItem, both accepted as equivalent triggers per explicit user answer). See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
 | 2026-09-15 | Added REQ-PLY-132 — real bug fix, found via code review right after REQ-PLY-130 shipped: an `earlyFireDetection` capability transition from `false` to `true` left the "Object Detection" row's own `onvifOverlaySwitch`/`visible` flag stale at `true`, so with "Smoke"/"Fire" both still Off, `OnvifOverlay.render()`'s object filter fell through to its unfiltered branch and kept drawing every detected object despite the group's switches all reading Off. The `earlyFireDetection` setter now also resets `onvifOverlaySwitch`/`visible` to Off on this transition. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
+| 2027-01-01 | Checked §3, §4.2–§4.8, §5 and §7 against the code: `type` is not an observed attribute, full list of attributes and 37 events, VP8/VP9/AV1/Opus, `bFrames`, no `jsdom` contract test file. |
 
 ---
 
@@ -105,12 +106,15 @@ Full diagrams: [ARCHITECTURE.md](ARCHITECTURE.md), [DESIGN.md](DESIGN.md).
 | `network` | boolean-ish | REQ-PLY-020: toggles network-quality indicator |
 | `gmt` | number \| `null`/`undefined` string | REQ-PLY-021: timezone offset applied to timestamp calculations |
 | `bestshotfilter` | `Person`\|`Face`\|`FaceRecognition`\|`Vehicle`\|`LicensePlate` (case-insensitive) or numeric index | REQ-PLY-022: unrecognized values reset the filter to `null` (no throw) |
-| `type` | `video`\|`canvas`\|`auto` | REQ-PLY-023: selects the rendering backend; other values MUST throw (code `0x0414`) |
+| `type` | `video`\|`canvas`\|`auto` | REQ-PLY-023: selects the rendering backend; other values MUST throw (code `0x0414`). **Not** in `observedAttributes`: the attribute is read once in `connectedCallback`; later changes need the `type` property |
 | `usesubstream` | `"true"`\|`"false"` | REQ-PLY-024: any other value MUST throw (code `0x0414`) |
 | `camchannel` | integer string | REQ-PLY-025: non-numeric value MUST throw (code `0x0414`) |
 | `profileusage` | `Live`\|`Record`\|`Network` | REQ-PLY-026: other values MUST throw (code `0x0414`) |
 | `codec` | `MJPEG`\|`H264`\|`H265`\|`MPEG4` | REQ-PLY-027: other values MUST throw (code `0x0414`) |
 | `limitwidth` / `limitheight` | integer string | REQ-PLY-028: non-numeric value MUST throw (code `0x0414`) |
+
+The element also observes `src`, `autoplay`, `client`, `grunt`, `android`, `debug` and `audioencodermode`. They are
+described in [docs/player/01-elements-interface-exceptions.md](player/01-elements-interface-exceptions.md).
 
 - **REQ-PLY-029**: An unrecognized attribute name reaching `attributeChangedCallback`'s `default` case MUST log a
   `console.warn` and MUST NOT throw.
@@ -148,7 +152,9 @@ each carrying a payload relevant to its name: `statechange`, `error`, `timestamp
 `statistics`, `capture`, `instantplayback`, `backupstatechange`, `waiting`, and `change*` attribute-mirroring
 events (`changehostname`, `changechannel`, `changeprofile`, `changeprofilenumber`, `changedevicetype`,
 `changeusername`, `changepassword`, `changeport`, `changeprotocol`, `changetimezone`, `changebestshotfilter`,
-`changeclient`, `changefullscreen`, `changemute`, `changevolume`, `changeplayermode`, `changesunapiclient`).
+`changeclient`, `changefullscreen`, `changemute`, `changevolume`, `changeplayermode`, `changesunapiclient`,
+`changebestshot`, `changespeed`, `changefisheyedewarp`). It also dispatches `sunapiclient`, `generatertspurl`, `rtsp`,
+`playerstatechange`, `earlyfiredetectionshow` and `motiondetectionshow`: 37 event names in total.
 
 - **REQ-PLY-070**: `addEventListener(type, listener)` / `removeEventListener(type, listener)` MUST support the
   standard DOM listener contract for all of the above event types.
@@ -157,8 +163,9 @@ events (`changehostname`, `changechannel`, `changeprofile`, `changeprofilenumber
 
 ### 4.7 Codec / rendering support
 
-- **REQ-PLY-080**: Video decode/render MUST support H.264, H.265, and MJPEG.
-- **REQ-PLY-081**: Audio decode/render MUST support AAC, G.711, and G.726 (plus talk-back audio).
+- **REQ-PLY-080**: Video decode/render MUST support H.264, H.265, MJPEG, VP8, VP9 and AV1 (the last three need WebCodecs or
+  Media Source support in the browser).
+- **REQ-PLY-081**: Audio decode/render MUST support AAC, G.711, G.726 and Opus (plus talk-back audio).
 - **REQ-PLY-082**: Rendering backend MUST be selectable between `canvas` and `video` (`type` attribute), with
   `auto` deferring to the library's default choice.
 
@@ -753,7 +760,7 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   of the fixed resolution ladder), `videoCodec` (one of `MJPEG`/`H264`/`H265`/`AV1`/`VP8`/`VP9`), `audioCodec` (one
   of `OPUS`/`AAC`/`G711`/`G726`), `audioBitrateKbps` (1–512), `username`/`password` (each a string; MUST be either
   both empty — an unauthenticated session, REQ-SRV-043a — or both non-empty, never one empty and the other not),
-  an optional non-negative-integer `channel`, and an optional `digestAlgorithm` (`'MD5'` default, or `'SHA-256'` —
+  an optional non-negative-integer `channel`, an optional boolean `bFrames` (default `true`), and an optional `digestAlgorithm` (`'MD5'` default, or `'SHA-256'` —
   selects which algorithm the bridge's RTSP Digest challenge, REQ-SRV-043, uses; irrelevant and ignored when
   `username`/`password` are empty). Any violation MUST return `400` with a descriptive `error`.
 - **REQ-SRV-011**: If `channel` is given and already occupied by a `starting`/`live` session, the request MUST
@@ -822,8 +829,7 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   the wait times out, the bridge MUST close the WebSocket with code `1011`.
 - **REQ-SRV-046**: Once connected to MediaMTX, the bridge MUST rewrite outgoing request URIs from the client's base
   URI to the session's MediaMTX path, and relay all subsequent RTSP responses and interleaved RTP/RTCP frames back
-  to the WebSocket client unmodified (aside from keyframe gating, §5.6).
-  a backend socket error/close MUST close the WebSocket.
+  to the WebSocket client unmodified (aside from keyframe gating, §5.6). A backend socket error/close MUST close the WebSocket.
 - **REQ-SRV-047**: If the backend byte stream does not resolve into a complete RTSP response within
   `MAX_PENDING_RTSP_TEXT_BYTES` (1MB), the bridge MUST disable keyframe gating and relay the raw buffered bytes
   rather than buffering unboundedly.
@@ -884,7 +890,7 @@ PublicSession = Omit<Session, 'request'> & { request: Omit<CreateSessionRequest,
 | **Reliability** | REQ-NFR-010: A crashing/misbehaving session's `yt-dlp`/`ffmpeg` processes MUST NOT affect any other session's processes. |
 | **Reliability** | REQ-NFR-011: Sessions are never garbage-collected automatically; only an explicit `DELETE` removes one — a terminal session persists in the store for status visibility until then. |
 | **Performance** | REQ-NFR-020: Keyframe gate and MediaMTX-liveness waits MUST be bounded (4s / 15s respectively) — no unbounded wait on any client-visible path. |
-| **Portability — Player** | REQ-NFR-030: The built player bundle MUST run in any modern evergreen browser without a plugin; `custom/RTSPOverWebSocket.test.ts` MUST pass under `jsdom` as a baseline DOM-lifecycle contract check. |
+| **Portability — Player** | REQ-NFR-030: The built player bundle MUST run in any modern evergreen browser without a plugin; the demo page's Test tab is the DOM-lifecycle contract check (36 of 37 pass at 1.1.27, see the README's "Testing"). |
 | **Portability — Server** | REQ-NFR-031: The server MUST run on Node 20+ (see `CLAUDE.md`'s Node-version environment gotcha) and MUST start (REST API serving) even when `ffmpeg`/`yt-dlp`/MediaMTX are entirely absent — only session creation/liveness is affected. |
 | **Observability** | REQ-NFR-040: Every session's `yt-dlp`/`ffmpeg` stderr output MUST be logged with a session-id tag prefix (`[ffmpeg][<8-char-id>]` / `[yt-dlp][<8-char-id>]`) for diagnosability. |
 

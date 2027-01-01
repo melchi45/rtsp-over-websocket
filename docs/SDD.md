@@ -3,7 +3,7 @@
 *An IEEE 1016-style Software Design Description (SDD) covering every class defined in `src/player` — structure,
 responsibilities, public interface, and design notes, one entry per class.*
 
-**Version:** 1.1.0 · **Author:** Youngho Kim · **Milestone:** —
+**Version:** 1.1.27 · **Author:** Youngho Kim · **Milestone:** —
 
 **History**
 
@@ -15,6 +15,7 @@ responsibilities, public interface, and design notes, one entry per class.*
 | 2026-08-26 | Note the PO Token/`deno`/`mweb`-client YouTube fetch changes (`e9a7e70`) as out of this document's scope |
 | 2026-12-15 | Added the fisheye **Dewarp** context-menu group: `RTSPOverWebSocket.fisheye` (lens: `{ fov, projection, mount, circle }`) shows it, `fisheyeDewarpMode` selects a layout (Original/Dewarp/Panorama/Double Panorama/Quad/Rotate/Hemisphere/1O+3R/1O+8R/4R), `changefisheyedewarp` reports changes. Drawn by the new `FisheyeDewarpView` (WebGL1, one fragment shader, no three.js) from the DOM-free math in `fisheyeDewarp.ts` (vitest-covered, including a proof that no view is a mirror image). `Fisheye3D`/`Fisheye3DMulti` are unchanged. |
 | 2026-12-31 | Removed `Fisheye3D`/`Fisheye3DMulti` and the `three` dependency (GHSA-fq6p-x6j3-cmmq): nothing in `src/player` used them |
+| 2027-01-01 | Checked that every described class still exists; added a table of 11 newer classes that are described only in `docs/player/`. |
 
 ---
 
@@ -57,6 +58,21 @@ directly:
 3. [video/player & listen](#3-videoplayer--listen)
 4. [talk / backup / worker](#4-talk--backup--worker)
 5. [util](#5-util)
+
+### Classes described elsewhere
+
+This document describes 96 classes. These newer ones are described only in `docs/player/`:
+
+| Class | What it does | Described in |
+|---|---|---|
+| `VP8Session`, `VP9Session`, `AV1Session` | Rebuild VP8, VP9 and AV1 frames from RTP packets | [03](player/03-mediaSession-core-video.md) |
+| `BitReader` | Reads single bits out of a video header | [03](player/03-mediaSession-core-video.md) |
+| `AACWebCodecsAudioDecoder` | Decodes AAC sound with the browser's own decoder | [06](player/06-listen-audio.md) |
+| `WebCodecsVideoDecoder` | Decodes VP8/VP9/AV1 with the browser's own decoder | [07](player/07-talk-backup-worker.md) |
+| `WebCodecsVideoEncoder` | Converts MJPEG to H.264 so that `<video>` can play it | [07](player/07-talk-backup-worker.md) |
+| `WebCodecsAudioEncoder` | Converts G.711/G.726 sound to AAC for `<video>` | [05](player/05-video-tag-player.md) |
+| `AttributeService`, `XmlParser` | Read a device's list of features (SUNAPI) | [02](player/02-network.md) |
+| `OnvifOverlay` | Draws detection boxes over the video | [10](player/10-onvif-metadata-overlay.md) |
 
 ## 1. elements / interface / exceptions / network
 
