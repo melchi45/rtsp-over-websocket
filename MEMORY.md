@@ -8012,3 +8012,12 @@ have hidden it at the start of a file only. **Not checked with a real camera yet
 
 It is `webkitVideoDecodedByteCount`, in spite of its name; the statistics panel added it up every second and showed a Total far too high. For the bandwidth
 of a stream use the new `recv` statistics, counted in `Transport`, and not the decoded bytes: those have no audio and no metadata.
+
+## Connecting again after a lost stream (REQ-PLY-157, 2027-01-01)
+
+The element stopped and played again in the same call for every lost connection, without a wait: 34 connections in 20 s to a server that was
+away, 5 now. `Transport`'s own "500 ms" retry never did anything: `Connect()` returns while the old `websock` is set. It was left alone.
+
+The first attempt is still immediate and synchronous, and the defaults never give up, so a page that knows nothing of this sees the same events
+as before, only fewer. No `statechange` is sent while it waits: wisenet-camera-discovery disables its Stop button on STOPPED, and the user must be
+able to end the wait.

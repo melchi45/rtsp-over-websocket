@@ -6,10 +6,12 @@ import { join } from 'node:path';
 import { BGUTIL_POT_PROVIDER_PORT, MEDIAMTX_HOST, MEDIAMTX_RTSP_PORT, resolveYtDlpBinary, TRANSCODE_STARTUP_TIMEOUT_MS } from '../config';
 import { getAudioEncoder, getVideoEncoder } from './codecCapabilities';
 import * as sessionStore from './sessionStore';
+import { RESOLUTION_LADDER, TEST_PATTERN_URL } from '../types';
 import type { AudioCodec, Session, VideoCodec } from '../types';
 
 interface RunningTranscode {
-  ytDlp: ChildProcess;
+  /** null for the test pattern, which ffmpeg makes itself. */
+  ytDlp: ChildProcess | null;
   ffmpeg: ChildProcess;
 }
 
@@ -215,6 +217,19 @@ function ytDlpEnv(): NodeJS.ProcessEnv {
   return { ...process.env, PATH: `${DENO_BIN_DIR}:${process.env.PATH ?? ''}` };
 }
 
+const TEST_PATTERN_FPS = 30;
+
+/** Input options: yt-dlp's output on stdin, or ffmpeg's generated picture (with a running counter) and tone. */
+export function inputArgs(youtubeUrl: string, height: number): string[] {
+  if (youtubeUrl !== TEST_PATTERN_URL) return ['-re', '-i', 'pipe:0', '-map', '0:v:0', '-map', '0:a:0'];
+  const width = RESOLUTION_LADDER.find((r) => r.height === height)?.width ?? 2 * Math.round((height * 16) / 18);
+  return [
+    '-re', '-f', 'lavfi', '-i', `testsrc2=size=${width}x${height}:rate=${TEST_PATTERN_FPS}`,
+    '-re', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000',
+    '-map', '0:v:0', '-map', '1:a:0'
+  ];
+}
+
 async function buildFfmpegArgs(session: Session): Promise<string[]> {
   const { request } = session;
   const videoEncoder = await getVideoEncoder(request.videoCodec);
@@ -229,13 +244,7 @@ async function buildFfmpegArgs(session: Session): Promise<string[]> {
     '-loglevel',
     'warning',
     '-stats',
-    '-re',
-    '-i',
-    'pipe:0',
-    '-map',
-    '0:v:0',
-    '-map',
-    '0:a:0',
+    ...inputArgs(request.youtubeUrl, request.resolutionHeight),
     ...videoEncoderArgs(request.videoCodec, videoEncoder, request.resolutionHeight, request.bFrames !== false),
     ...audioEncoderArgs(request.audioCodec, audioEncoder, request.audioBitrateKbps),
     '-f',
@@ -246,8 +255,8 @@ async function buildFfmpegArgs(session: Session): Promise<string[]> {
   ];
 }
 
-export async function startTranscode(session: Session): Promise<void> {
-  const tag = session.id.slice(0, 8);
+/** Starts yt-dlp for a YouTube session; its output is the video. */
+async function spawnYtDlp(session: Session, tag: string): Promise<ChildProcess> {
   // Both must be true — see buildYtDlpArgs's comment for why mweb alone
   // (missing either) is worse than not forcing a client at all.
   const useMwebClient = hasDeno() && (await potProviderReachable());
@@ -255,9 +264,7 @@ export async function startTranscode(session: Session): Promise<void> {
     `[transcodeSession][${tag}] player_client=${useMwebClient ? 'mweb (deno + PO Token provider both available)' : 'default (deno and/or PO Token provider unavailable — forcing mweb would be worse)'}`
   );
   const ytDlpArgs = buildYtDlpArgs(session.request.youtubeUrl, session.request.resolutionHeight, useMwebClient);
-  const ffmpegArgs = await buildFfmpegArgs(session);
   console.log(`[transcodeSession][${tag}] yt-dlp ${ytDlpArgs.join(' ')}`);
-  console.log(`[transcodeSession][${tag}] ffmpeg ${ffmpegArgs.join(' ')}`);
 
   // detached: true puts yt-dlp in its own process group (pgid === its own
   // pid) so killPid(..., group: true) below can also reach the *internal* ffmpeg
@@ -266,11 +273,18 @@ export async function startTranscode(session: Session): Promise<void> {
   // Without this, killing yt-dlp only signals yt-dlp; that merge ffmpeg was
   // observed surviving as an orphan (reparented to init) after a
   // timed-out/stopped session, still stuck mid-fetch from googlevideo.
-  const ytDlp = spawn(resolveYtDlpBinary(), ytDlpArgs, { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: ytDlpEnv() });
+  return spawn(resolveYtDlpBinary(), ytDlpArgs, { stdio: ['ignore', 'pipe', 'pipe'], detached: true, env: ytDlpEnv() });
+}
+
+export async function startTranscode(session: Session): Promise<void> {
+  const tag = session.id.slice(0, 8);
+  const ffmpegArgs = await buildFfmpegArgs(session);
+  const ytDlp = session.request.youtubeUrl === TEST_PATTERN_URL ? null : await spawnYtDlp(session, tag);
+  console.log(`[transcodeSession][${tag}] ffmpeg ${ffmpegArgs.join(' ')}`);
   const ffmpeg = spawn('ffmpeg', ffmpegArgs, { stdio: ['pipe', 'pipe', 'pipe'] });
   processes.set(session.id, { ytDlp, ffmpeg });
 
-  ytDlp.stdout.pipe(ffmpeg.stdin);
+  ytDlp?.stdout?.pipe(ffmpeg.stdin);
   // If ffmpeg exits/closes stdin first (e.g. it failed fast), yt-dlp would
   // otherwise crash the process on EPIPE the next time it writes.
   ffmpeg.stdin.on('error', () => {
@@ -316,8 +330,8 @@ export async function startTranscode(session: Session): Promise<void> {
       onProgressLine(line);
     }
   });
-  ytDlp.stderr.setEncoding('utf8');
-  ytDlp.stderr.on('data', (chunk: string) => {
+  ytDlp?.stderr?.setEncoding('utf8');
+  ytDlp?.stderr?.on('data', (chunk: string) => {
     for (const line of chunk.split(/\r|\n/)) {
       if (line.trim()) console.log(`[yt-dlp][${tag}] ${line.trim()}`);
     }
@@ -340,17 +354,17 @@ export async function startTranscode(session: Session): Promise<void> {
     killProcesses(session.id);
   };
 
-  ytDlp.on('error', (err) => fail(`yt-dlp failed to start: ${err.message}`));
+  ytDlp?.on('error', (err) => fail(`yt-dlp failed to start: ${err.message}`));
   ffmpeg.on('error', (err) => fail(`ffmpeg failed to start: ${err.message}`));
 
-  ytDlp.on('exit', (code, signal) => {
+  ytDlp?.on('exit', (code, signal) => {
     if (code !== 0 && code !== null) fail(signal ? `yt-dlp killed by ${signal}` : `yt-dlp exited with code ${code}`);
   });
 
   ffmpeg.on('exit', (code, signal) => {
     clearTimeout(startupTimer);
     processes.delete(session.id);
-    if (!ytDlp.killed && typeof ytDlp.pid === 'number') killPid(ytDlp.pid, 'SIGTERM', true);
+    if (ytDlp !== null && !ytDlp.killed && typeof ytDlp.pid === 'number') killPid(ytDlp.pid, 'SIGTERM', true);
     const current = sessionStore.getSession(session.id);
     if (current && current.status !== 'stopped') {
       const reason = signal ? `ffmpeg killed by ${signal}` : `ffmpeg exited with code ${code}`;
@@ -395,7 +409,7 @@ function killProcesses(sessionId: string): void {
   const running = processes.get(sessionId);
   if (!running) return;
   if (typeof running.ffmpeg.pid === 'number') killPid(running.ffmpeg.pid, 'SIGTERM', false);
-  if (typeof running.ytDlp.pid === 'number') killPid(running.ytDlp.pid, 'SIGTERM', true);
+  if (typeof running.ytDlp?.pid === 'number') killPid(running.ytDlp.pid, 'SIGTERM', true);
   processes.delete(sessionId);
 }
 

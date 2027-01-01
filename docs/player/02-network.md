@@ -29,6 +29,7 @@ client, with concrete method behavior, wire framing, and RFC citations.*
 | 2026-09-15 | Added `getTemperatureDifferenceRules(channel)` (`/stw-cgi/eventsources.cgi?msubmenu=temperaturedifference&action=view&Channel=<N>`, `channel` 0-based), requested directly by the user, for the new Temperature Difference context-menu row (see `docs/player/10-onvif-metadata-overlay.md`). A one-shot rule-catalog fetch, not a poll — `RTSPOverWebSocket` joins its `RuleName`/`ThresholdTemperature` entries against live ONVIF `RuleName`/`State` events itself. |
 | 2026-09-11 | Found the actual root cause of the same "action=check 처리가 안되고 있습니다" report after the fix above surfaced no console error at all: `detectSipSupport(attributes)` was **private**, callable only from `init()`'s own `attributes.cgi` success handler — but `init()` unconditionally constructs its own internal `SunapiClient` and issues that `attributes.cgi` GET itself, so a consumer that instead `attach()`es an external `SunapiClientLike` (bypassing `init()` entirely — e.g. a device with an untrusted TLS certificate routed through a native-messaging proxy, `wisenet-camera-discovery`'s `nativeSunapiClient.ts`) never has SIP detection run at all: `_supportSIP` stays permanently `false`, `startSipCallPolling()` never starts, and `action=check` is never sent, with no error to show for it since nothing ever tried. Live-confirmed against a real device on this exact path: `attributes.cgi`'s XML correctly reports `Network/Support/SIP` as `True`, but the consumer's own console log showed the SUNAPI request sequence jumping straight from `attributes.cgi` to `getclientip`/`deviceinfo`/`videosource`/etc. with no `sipcall` request ever appearing. Fixed by making `detectSipSupport()` public so such a consumer can call it directly with its own already-resolved `attributes.cgi` response (idempotent, identical behavior to `init()`'s internal call) — see `MEMORY.md` for the full trace and the consuming-side fix in `wisenet-camera-discovery`. |
 | 2027-01-01 | Fixed a diagram that did not render (a `;` or `{}` inside a Mermaid label). |
+| 2027-01-01 | Noted that `Transport`'s own 500 ms reconnect has no effect (found for REQ-PLY-157) |
 
 ---
 
@@ -659,7 +660,8 @@ interleaved-binary-data framing (RFC 2326 §10.12).
   `'close'` connection callback for codes `1000`/`1001` (normal/going-away — also clears
   `autoconnection`) or `'error'` for anything else. `OnClose` also stops the statistics timer,
   closes the socket, and — if `autoconnection` is set — schedules a reconnect via `setTimeout(()
-  => this.Connect(), 500)`; if not auto-reconnecting, resets all transport state via
+  => this.Connect(), 500)` (**without effect**: `websock` is still set, and `Connect()` then does nothing; the element
+  connects again, see `ReconnectPolicy` in file 01); if not auto-reconnecting, resets all transport state via
   `initializeWebsocket()` in a `finally` block.
 - `onStatisticsTimer()` — reports bytes-received-per-second (`current`/`total`, in bits — note
   the `* 8` conversion) through `receivedCallback`, then resets the per-tick counter.

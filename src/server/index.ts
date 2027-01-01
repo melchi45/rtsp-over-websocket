@@ -22,7 +22,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import express from 'express';
-import { HTTP_PORT, HTTPS_PORT, MEDIAMTX_HOST, MEDIAMTX_RTSP_PORT, TLS_KEY_PATH, TLS_CERT_PATH } from './config';
+import { HTTP_PORT, HTTPS_PORT, LISTEN_HOST, MEDIAMTX_HOST, MEDIAMTX_RTSP_PORT, TLS_KEY_PATH, TLS_CERT_PATH } from './config';
 import { buildYoutubeRouter } from './api/youtubeRoutes';
 import { buildSessionRouter } from './api/sessionRoutes';
 import { buildCapabilitiesRouter } from './api/capabilitiesRoutes';
@@ -129,14 +129,14 @@ async function main(): Promise<void> {
     // REST + ws://.../StreamingServer on the same plain HTTP server.
     const httpServer = http.createServer(app);
     attachRtspOverWebSocketServer(httpServer);
-    httpServer.listen(HTTP_PORT, () => console.log(`[server] HTTP  http://127.0.0.1:${HTTP_PORT}  (REST + ws://.../StreamingServer)`));
+    httpServer.listen(HTTP_PORT, LISTEN_HOST, () => console.log(`[server] HTTP  http://127.0.0.1:${HTTP_PORT}  (REST + ws://.../StreamingServer)`));
   }
 
   if (wantHttps) {
     if (!fs.existsSync(TLS_KEY_PATH) || !fs.existsSync(TLS_CERT_PATH)) {
       console.error(
         `[server] fatal: TLS key/cert not found at ${TLS_KEY_PATH} / ${TLS_CERT_PATH} — ` +
-          'run "npm run serve:player" once to generate the self-signed dev cert in certs/, then retry.'
+          'run "npm run start:player" once to generate the self-signed dev cert in certs/, then retry.'
       );
       process.exit(1);
     }
@@ -144,7 +144,7 @@ async function main(): Promise<void> {
     // REST + wss://.../StreamingServer on the same TLS server.
     const httpsServer = https.createServer(tlsOptions, app);
     attachRtspOverWebSocketServer(httpsServer);
-    httpsServer.listen(HTTPS_PORT, () => console.log(`[server] HTTPS https://127.0.0.1:${HTTPS_PORT}  (REST + wss://.../StreamingServer)`));
+    httpsServer.listen(HTTPS_PORT, LISTEN_HOST, () => console.log(`[server] HTTPS https://127.0.0.1:${HTTPS_PORT}  (REST + wss://.../StreamingServer)`));
   }
 
   try {

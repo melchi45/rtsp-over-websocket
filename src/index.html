@@ -523,6 +523,7 @@
                 </label>
                 <div class="actions">
                   <button id="btn-probe" type="button">Check max resolution (Probe)</button>
+                  <button id="btn-test-pattern" type="button">Use test pattern</button>
                   <span id="probe-spinner" class="spinner" hidden aria-hidden="true"></span>
                 </div>
               </div>
@@ -1148,18 +1149,14 @@
           });
         });
 
-        describe('bug preservation: GMT loose validation', function () {
-          it('throws only when the value is strictly undefined, not for other invalid types', function () {
+        describe('GMT validation', function () {
+          it('treats undefined like null (0) and rejects a value that is not a number', function () {
             var el = createPlayer();
-            expect(function () {
-              el.GMT = undefined;
-            }).toThrow(RTSPOverWebSocketError);
-            // a non-numeric string silently passes the loose guard and the
-            // range check below (NaN comparisons are always false), reaching
-            // setAttribute('gmt', ...) without throwing.
+            el.GMT = undefined;
+            expect(el.GMT).toBe(0);
             expect(function () {
               el.GMT = 'not-a-number';
-            }).not.toThrow();
+            }).toThrow(RTSPOverWebSocketError);
           });
 
           it('rejects an in-range-type but out-of-range numeric GMT', function () {
@@ -2432,6 +2429,12 @@
               btnProbe.disabled = false;
               probeSpinnerEl.hidden = true;
             });
+        });
+
+        // No YouTube needed: ffmpeg makes the picture (TEST_PATTERN_URL in src/server/types.ts).
+        document.getElementById('btn-test-pattern').addEventListener('click', function () {
+          ytUrlInput.value = 'test:pattern';
+          btnProbe.click();
         });
 
         // ---- session lifecycle ----

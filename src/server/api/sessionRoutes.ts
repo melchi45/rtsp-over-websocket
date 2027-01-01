@@ -3,18 +3,18 @@ import * as sessionStore from '../services/sessionStore';
 import { getAudioEncoder, getVideoEncoder } from '../services/codecCapabilities';
 import { probeYoutubeVideo } from '../services/youtubeProbe';
 import { startTranscode, stopTranscode, isRunning } from '../services/transcodeSession';
-import { RESOLUTION_LADDER } from '../types';
+import { RESOLUTION_LADDER, TEST_PATTERN_URL } from '../types';
 import type { AudioCodec, CreateSessionRequest, VideoCodec } from '../types';
 
 const VIDEO_CODECS: VideoCodec[] = ['MJPEG', 'H264', 'H265', 'AV1', 'VP8', 'VP9'];
 const AUDIO_CODECS: AudioCodec[] = ['OPUS', 'AAC', 'G711', 'G726'];
 
-function validateCreateRequest(body: unknown): { value: CreateSessionRequest; channel?: number } | { error: string } {
+export function validateCreateRequest(body: unknown): { value: CreateSessionRequest; channel?: number } | { error: string } {
   if (typeof body !== 'object' || body === null) return { error: 'request body must be a JSON object' };
   const b = body as Record<string, unknown>;
 
-  if (typeof b.youtubeUrl !== 'string' || !/^https?:\/\//.test(b.youtubeUrl)) {
-    return { error: '"youtubeUrl" must be an http(s) URL string' };
+  if (typeof b.youtubeUrl !== 'string' || !(b.youtubeUrl === TEST_PATTERN_URL || /^https?:\/\//.test(b.youtubeUrl))) {
+    return { error: `"youtubeUrl" must be an http(s) URL string or "${TEST_PATTERN_URL}"` };
   }
   if (typeof b.resolutionHeight !== 'number' || !RESOLUTION_LADDER.some((r) => r.height === b.resolutionHeight)) {
     return { error: `"resolutionHeight" must be one of ${RESOLUTION_LADDER.map((r) => r.height).join(', ')}` };

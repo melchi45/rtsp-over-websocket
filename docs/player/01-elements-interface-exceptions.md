@@ -72,6 +72,7 @@
 | 2026-12-22 | REQ-PLY-149 / issue #6: the document `keyup` handler acts only on F11 when this player is involved (fullscreen or focused) and the key was not handled or typed into a field — Escape is no longer handled; `fullscreen` getter/setter follow `document.fullscreenElement`; `exitHandler()` reacts only to this element's own change; `toggleFullScreen()` uses the standard API (`util/fullscreen.ts`). REQ-PLY-150 / issue #7: `stop()` suspends timestamp handling until `play()`/PLAYING (`_timestampsSuspended`), so late frames cannot refill `_localTimestamp`. |
 | 2026-12-31 | REQ-PLY-156: `onRTSPOverWebSocketRecv()` dispatches the received data; the statistics panel's Total is no longer a sum of totals. |
 | 2027-01-01 | Event count corrected: the element dispatches 37 event names, of which the React wrapper covers 34. Fixed diagrams that did not render. |
+| 2027-01-01 | Added `ReconnectPolicy` (REQ-PLY-157); 39 events, 36 of them in the React wrapper |
 
 ---
 
@@ -835,7 +836,7 @@ their exact location rather than fixed silently (file header comment,
   also forwards `error.playerClosed` — see History, 2026-09-02**), backup progress (`0x0601`/`0x0602`/
   `0x0607`/`0x0609`, delegated to `onRTSPOverWebSocketBackup`), auto-retry-on-error for live/
   playback sessions (`0x0005`/`0x0006`/`0x0008`/`0x0100`/`0x0203`/`0x0205`/`0x0209`/`0x0210`/
-  `0x030A` — `stop()` then `play()` again if `_retryFlag` is set), network-quality state
+  `0x030A` — `stop()`, then `reconnect()` if `_retryFlag` is set: see `ReconnectPolicy` below), network-quality state
   (`0x1005`, feeds the statistics panel's network dot + variance chart), and decoder-performance
   events (`0x090B`). Everything else dispatches a generic `'error'` event. **New (found live,
   2026-09-01, real RTSP transcript reported by the user)**: the `0x0000` case now self-corrects
@@ -1116,6 +1117,38 @@ Everything it creates (`StreamPlayer`, and transitively `RtspClient`/`RtpClient`
 see `src/player/README.md` §1 for the full composition graph.
 
 ---
+
+## `ReconnectPolicy` (`src/player/elements/ReconnectPolicy.ts`)
+
+Decides when the element connects again after a lost stream (REQ-PLY-157). It holds no timer and knows nothing of the element, so it can be
+tested with a fake clock. `next()` gives the number of the attempt and the wait before it, or `null` when `maxAttempts` is reached;
+`onPlaying()` starts the clock that decides whether a stream worked (10 s); `reset()` is for `play()` and `stop()` by the caller.
+
+The element's private `reconnect()` uses it after `stop()`: it dispatches `reconnecting`, then starts at once or sets a timer. It checks after
+the event, and again when the timer fires, that nobody called `play()` or `stop()` and that `player` is still the same object: a page
+discards it to connect to another camera (`wisenet-camera-discovery` does), and the old attempt must not start the new one.
+
+```mermaid
+sequenceDiagram
+    participant RC as RtspClient
+    participant El as RTSPOverWebSocket
+    participant Po as ReconnectPolicy
+    participant App as Your page
+    RC->>El: error 0x0005 (connection lost)
+    El->>App: event error
+    El->>El: stop()
+    El->>Po: next()
+    Po-->>El: attempt 2, wait 1000 ms
+    El->>App: event reconnecting
+    Note over El: waits 1000 ms
+    El->>RC: connect again
+    RC->>El: 0x0000 Playing
+    El->>Po: onPlaying()
+    El->>App: event statechange (PLAYING)
+```
+
+*How to read it:* time runs from top to bottom. The connection breaks, the element closes what is left of it, asks the policy how long to
+wait, tells your page, waits, and connects again. If the policy answers that no attempt is left, your page gets `reconnectfailed` instead.
 
 ## `elements/RTSPOverWebSocketTypes.ts` and `elements/panelStyles.ts` (support files)
 
@@ -1505,7 +1538,7 @@ event-forwarding contract between `Player.tsx` and its consumers, at the user's 
   shared `RTSPOverWebSocketEventBase { channelId?, elementId? }` (the two fields `dispatch()` itself
   always adds when available).
 - `RTSPOverWebSocketEventListeners` — one optional callback per event `RTSPOverWebSocket.ts` can
-  dispatch, **34 in total**. The element dispatches 37 event names; `changefisheyedewarp`,
+  dispatch, **36 in total**. The element dispatches 39 event names; `changefisheyedewarp`,
   `earlyfiredetectionshow` and `motiondetectionshow` were added later and have no `onXxx` here, so a
   React page must use `addEventListener()` for them. The 34 ( `onError`, `onMeta`, `onResize`, `onStateChange`, `onTimestamp`,
   `onCapture`, `onStatistics`, `onBackupStateChange`, `onPlayerModeChanged`, `onInstantPlayback`,

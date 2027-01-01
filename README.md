@@ -620,13 +620,30 @@ el.play();
 // el.pause() / el.stop() / el.seeking(...) / etc. — see docs/player/01-elements-interface-exceptions.md
 ```
 
-`error`/`statechange` above are two of **37 events** the element can dispatch (`meta`, `waiting`,
+`error`/`statechange` above are two of **39 events** the element can dispatch (`meta`, `waiting`,
 `capture`, `statistics`, every `change*` attribute-change notification, ...) — see
 [docs/player/01-elements-interface-exceptions.md](docs/player/01-elements-interface-exceptions.md)'s
 `RTSPOverWebSocket` section (`dispatch()`) for each event's `detail` shape. The React wrapper's
-`RTSPOverWebSocketEventListeners` type (`src/player/react/Constant.ts`) names 34 of them; `changefisheyedewarp`,
+`RTSPOverWebSocketEventListeners` type (`src/player/react/Constant.ts`) names 36 of them; `changefisheyedewarp`,
 `earlyfiredetectionshow` and `motiondetectionshow` have no React listener and must be added with
 `addEventListener()`.
+
+### When the connection is lost
+
+The player connects again by itself: the first time at once, then after 1, 2, 4, 8 and at most 10 seconds, until it works.
+A camera that is switched off is therefore not asked again and again without a pause. To change it:
+
+| Property / attribute | Default | Meaning |
+| --- | --- | --- |
+| `reconnectMaxAttempts` / `reconnectmaxattempts` | `0` | Give up after this many attempts; `0`: never |
+| `reconnectMaxDelay` / `reconnectmaxdelay` | `10000` | The longest wait between two attempts, in milliseconds |
+
+```js
+el.addEventListener('reconnecting', ({ detail }) => show(`Attempt ${detail.attempt} in ${detail.delay / 1000} s`));
+el.addEventListener('reconnectfailed', () => show('The camera does not answer.'));
+```
+
+`stop()` ends it. A **first** connection that fails is not repeated; it gives an `error` event.
 
 ### Choosing how the picture is drawn
 
@@ -681,6 +698,12 @@ npm run start:server:http    # http only (REST + ws://.../StreamingServer on por
 npm run start:server:https   # https only (REST + wss://.../StreamingServer on port 4001)
 npm run stop:server          # stops whatever is listening on those ports
 ```
+
+No internet, or just a quick check? In the demo page press **Use test pattern** instead of entering a YouTube address (API:
+`"youtubeUrl": "test:pattern"`). `ffmpeg` then makes a moving picture and a tone itself.
+
+The server answers every computer that can reach yours, without a password for its REST API. Set `RTSP_WS_HOST=127.0.0.1` to allow
+this computer only.
 
 Each `start:server*` script first stops an earlier copy of the server, then runs three checks
 (`scripts/ensure-mediamtx.js`, `ensure-yt-dlp.js`, `ensure-bgutil-pot-provider.js`), then builds and starts the
@@ -892,15 +915,15 @@ will fail at the final publish step (`ffmpeg` → MediaMTX) with `Connection ref
 ```
 npm run test:player         # vitest run (src/player)
 npm run test:player:watch   # vitest watch mode
+npm run test:server         # vitest run (src/server)
+npm run test:e2e            # real server + built player in Chrome; needs ffmpeg, MediaMTX, Chrome, and both builds
 ```
 
-The suite has 29 test files. On 2027-01-01, at version 1.1.27, 28 passed and 1 was skipped (293 tests passed, 2
-skipped). The skipped file is the live-device test described below. The server has no automated tests;
-[docs/test-script.md](docs/test-script.md) has the manual steps.
+GitHub runs all of them for every pull request and before anything is published (`.github/workflows/test.yml`).
+`test:e2e` needs no YouTube: its source is a generated test pattern.
 
-The demo page's **Test** tab runs 37 more checks in the browser. In the same version 36 pass. The failing one ("throws
-only when the value is strictly undefined", group "GMT loose validation") still expects an older rule, while the code
-now accepts `undefined` and uses `0`. It does not affect playback.
+One file of the player's suite is skipped: the live-device test described below. Most of the server is still checked by hand;
+[docs/test-script.md](docs/test-script.md) has the steps. The demo page's **Test** tab runs 37 more checks in the browser.
 
 Older documents mention "parity tests" against a `legacy-player` submodule. Neither the submodule nor those tests are
 part of this repository today.

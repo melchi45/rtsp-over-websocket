@@ -67,6 +67,7 @@ classDiagram
 
     RTSPOverWebSocket --> StreamPlayer : creates/controls
     RTSPOverWebSocket --> SunapiManager : creates
+    RTSPOverWebSocket --> ReconnectPolicy : asks when to connect again
     StreamManager --> StreamPlayer : creates/looks up (legacyHostInterface only)
     StreamPlayer --> RtspClient : creates
     StreamPlayer --> RtpClient : creates

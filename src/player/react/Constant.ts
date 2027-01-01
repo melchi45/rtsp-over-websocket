@@ -108,6 +108,21 @@ export interface RTSPOverWebSocketStatisticsDetail extends RTSPOverWebSocketEven
   statistics: Record<string, unknown>;
 }
 
+/** REQ-PLY-157. */
+export interface RTSPOverWebSocketReconnectingDetail extends RTSPOverWebSocketEventBase {
+  error: number;
+  attempt: number;
+  /** 0: no limit. */
+  maxAttempts: number;
+  /** Milliseconds until the attempt. */
+  delay: number;
+}
+
+export interface RTSPOverWebSocketReconnectFailedDetail extends RTSPOverWebSocketEventBase {
+  error: number;
+  attempts: number;
+}
+
 export interface RTSPOverWebSocketCaptureDetail extends RTSPOverWebSocketEventBase {
   blob: Blob;
 }
@@ -162,6 +177,8 @@ export interface RTSPOverWebSocketEventListeners {
   onMeta?: (detail: RTSPOverWebSocketMetaDetail) => void;
   onResize?: (detail: Record<string, unknown>) => void;
   onStateChange?: (detail: RTSPOverWebSocketStateChangeDetail) => void;
+  onReconnecting?: (detail: RTSPOverWebSocketReconnectingDetail) => void;
+  onReconnectFailed?: (detail: RTSPOverWebSocketReconnectFailedDetail) => void;
   onTimestamp?: (detail: RTSPOverWebSocketTimestampDetail) => void;
   onCapture?: (detail: RTSPOverWebSocketCaptureDetail) => void;
   onStatistics?: (detail: RTSPOverWebSocketStatisticsDetail) => void;

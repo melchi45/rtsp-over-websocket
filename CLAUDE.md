@@ -18,6 +18,8 @@ npm run build:server          # tsc -> dist/server/*.js
 npm run start:server[:http|:https]
 npm run stop:server
 npm run test:player            # vitest run
+npm run test:server            # vitest run --root src/server
+npm run test:e2e               # built server + player in Chrome, test pattern instead of YouTube (see scripts/e2e.mjs)
 ```
 
 `src/index.html` is the source of the demo page; never edit `dist/index.html` directly — it's overwritten by
