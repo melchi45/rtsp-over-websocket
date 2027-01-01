@@ -4,6 +4,7 @@
 // Needs ffmpeg, MediaMTX (MEDIAMTX_BIN or on PATH, or already running) and Chrome (CHROME_BIN, else the
 // installed one). Run `npm run build:player && npm run build:server` first. Usage: npm run test:e2e
 import { spawn, spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -11,6 +12,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright-core';
+
+const { endProcess, isWindows } = createRequire(import.meta.url)('./platform.js');
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
@@ -31,39 +34,62 @@ async function until(what, check, timeoutMs = 30000) {
   }
 }
 
+const KEY = 'end-to-end';
 const api = async (route, body) => {
-  const response = await fetch(API + route, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const headers = { Authorization: `Bearer ${KEY}`, 'Content-Type': 'application/json' };
+  const response = await fetch(API + route, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers });
   const answer = await response.json();
   assert.ok(response.ok, `${route}: ${JSON.stringify(answer)}`);
   return answer;
 };
 
+// Sources: a short file, a "camera" (ffmpeg sends to MediaMTX), and a yt-dlp that only hands out a file.
+const WORK = fs.mkdtempSync(path.join(os.tmpdir(), 'rtsp-ws-e2e-'));
+const MEDIA = path.join(WORK, 'media');
+const CAMERA = `127.0.0.1:${process.env.MEDIAMTX_RTSP_PORT || 8554}/e2e-camera`;
+const makePicture = ['-f', 'lavfi', '-i', 'testsrc2=size=640x360:rate=30'];
+const encode = ['-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-g', '30'];
+function makeSources() {
+  fs.mkdirSync(MEDIA);
+  const made = spawnSync('ffmpeg', ['-v', 'error', ...makePicture, '-f', 'lavfi', '-i', 'sine', '-t', '4', ...encode, '-c:a', 'aac', path.join(MEDIA, 'short clip.mp4')], { encoding: 'utf8' });
+  assert.equal(made.stderr, '');
+  if (isWindows) return; // a script cannot take the place of yt-dlp.exe
+  spawnSync('ffmpeg', ['-v', 'error', '-i', path.join(MEDIA, 'short clip.mp4'), '-c', 'copy', path.join(WORK, 'video.ts')]);
+  fs.mkdirSync(path.join(WORK, '.local/bin'), { recursive: true });
+  const info = { id: 'x', title: 'A video', duration: 4, formats: [{ height: 360, vcodec: 'avc1', acodec: 'mp4a' }] };
+  fs.writeFileSync(path.join(WORK, '.local/bin/yt-dlp'), `#!/bin/sh\ncase "$1" in --version) echo 2099.01.01;; -j) echo '${JSON.stringify(info)}';; *) cat '${WORK}/video.ts';; esac\n`, { mode: 0o755 });
+}
+
 let server = null;
+let serverLog = '';
 async function startServer() {
   server = spawn(process.execPath, [path.join(DIST, 'server/index.js'), '--http'], {
-    env: { ...process.env, RTSP_WS_HTTP_PORT: String(PORT), RTSP_WS_HOST: '127.0.0.1' },
-    stdio: ['ignore', 'ignore', 'inherit']
+    env: { ...process.env, RTSP_WS_HTTP_PORT: String(PORT), RTSP_WS_HOST: '127.0.0.1', HOME: WORK,
+      RTSP_WS_API_KEY: KEY, RTSP_WS_MEDIA_DIR: MEDIA, RTSP_WS_CAMERAS: `yard=rtsp://viewer:hidden-password@${CAMERA}` },
+    stdio: ['ignore', 'pipe', 'inherit']
   });
+  server.stdout.on('data', (data) => { serverLog += data; });
   await until('the server answers', () => fetch(`${API}/health`).then((r) => r.ok, () => false));
 }
 
-async function startSession(videoCodec, channel) {
+async function startSession(videoCodec, channel, more = {}) {
   const { id } = await api('/api/sessions', {
     youtubeUrl: 'test:pattern', resolutionHeight: 360, videoCodec, audioCodec: 'AAC', audioBitrateKbps: 64,
-    username: 'test', password: 'test', channel
+    username: 'test', password: 'test', channel, ...more
   });
   await until(`${videoCodec} is live`, async () => {
     const session = await api(`/api/sessions/${id}`);
     assert.notEqual(session.status, 'failed', session.error);
     return session.status === 'live';
   });
+  return id;
 }
 
-/** SIGTERM: the server ends its ffmpeg processes too. */
+/** SIGTERM: the server ends its ffmpeg processes too. Windows: everything it started is ended with it. */
 function stopServer() {
   return new Promise((resolve) => {
     server.once('exit', resolve);
-    server.kill('SIGTERM');
+    endProcess(server.pid);
   });
 }
 
@@ -117,7 +143,13 @@ async function showsInCanvas(page, what) {
     const context = copy.getContext('2d');
     context.drawImage(canvas, 0, 0, 64, 36);
     return new Set(new Uint32Array(context.getImageData(0, 0, 64, 36).data.buffer)).size > 50;
-  }));
+  })).catch(async (error) => {
+    console.error(JSON.stringify(await page.evaluate(() => {
+      const canvas = document.querySelector('#p canvas');
+      return { canvas: canvas && [canvas.width, canvas.height], page: document.visibilityState, seen: window.seen };
+    })).slice(0, 3000), '\n' + pageLog.join('\n'));
+    throw error;
+  });
   console.log(`ok - ${what}`);
 }
 
@@ -138,14 +170,18 @@ function checkFile({ data, seconds }, codec, what) {
 
 const seen = (page, type) => page.evaluate((type) => window.seen.filter((event) => event.type === type), type);
 
+const pageLog = []; // the last lines, for a failure
 let browser = null;
+let camera = null;
 try {
+  makeSources();
   spawnSync(process.execPath, [path.join(ROOT, 'scripts/ensure-mediamtx.js')], { stdio: 'inherit' });
   await new Promise((resolve) => pages.listen(0, '127.0.0.1', resolve));
   await startServer();
   browser = await chromium.launch({ executablePath: process.env.CHROME_BIN, channel: process.env.CHROME_BIN ? undefined : 'chrome', args: ['--autoplay-policy=no-user-gesture-required'] });
   const page = await browser.newPage();
   page.on('pageerror', (error) => console.log('# page error:', String(error.stack).slice(0, 600)));
+  page.on('console', (message) => { pageLog.push(message.text().slice(0, 300)); if (pageLog.length > 40) pageLog.shift(); });
   if (process.env.E2E_VERBOSE) page.on('console', (message) => console.log('#', message.text().slice(0, 300)));
   await page.goto(`http://127.0.0.1:${pages.address().port}/`);
   await page.evaluate(() => customElements.whenDefined('rtsp-over-websocket'));
@@ -373,6 +409,48 @@ try {
     console.log(`ok - pictures for an analysis, ${type}`);
   }
 
+  // The server's own sources, and its key.
+  assert.equal((await fetch(`${API}/api/sessions`)).status, 401);
+  assert.equal((await fetch(`${API}/api/sessions`, { headers: { Authorization: 'Bearer wrong' } })).status, 401);
+  assert.deepEqual((await api('/api/sources')).map(({ source }) => source), ['test:pattern', 'camera:yard', 'file:short clip.mp4']);
+  console.log('ok - the REST API asks for the key');
+
+  const clip = await startSession('H264', 5, { youtubeUrl: 'file:short clip.mp4', repeat: true });
+  await page.evaluate(() => document.querySelector('#p').stop());
+  await play(page, 6);
+  await plays(page, 'a file plays');
+  await sleep(9000); // more than twice its length
+  await plays(page, 'the file is repeated');
+  assert.equal((await seen(page, 'reconnecting')).length, 0, 'without a break');
+  assert.equal((await api(`/api/sessions/${clip}`)).status, 'live');
+
+  camera = spawn('ffmpeg', ['-v', 'error', '-re', ...makePicture, ...encode, '-f', 'rtsp', '-rtsp_transport', 'tcp', `rtsp://${CAMERA}`], { stdio: 'ignore' });
+  const probe = await until('the camera answers', () => api('/api/youtube/probe?url=camera:yard').catch(() => null));
+  assert.equal(probe.maxHeight, 360);
+  await startSession('H264', 6, { youtubeUrl: 'camera:yard' });
+  await page.evaluate(() => document.querySelector('#p').stop());
+  await play(page, 7);
+  await plays(page, 'a camera without sound plays');
+  assert.ok(serverLog.includes(CAMERA) && !serverLog.includes('hidden-password'), 'the password of the camera is in the log');
+  assert.ok(!JSON.stringify(await api('/api/sessions')).includes('hidden-password'));
+
+  if (!isWindows) {
+    const id = await startSession('H264', 7, { youtubeUrl: 'https://youtu.be/x', repeat: true });
+    await page.evaluate(() => document.querySelector('#p').stop());
+    await play(page, 8);
+    await plays(page, 'a video plays');
+    await until('the video starts again', () => serverLog.includes(`[${id.slice(0, 8)}] the source ended — starting it again`));
+    await until('live again', async () => (await api(`/api/sessions/${id}`)).status === 'live');
+    await until('the player connects again', async () => (await seen(page, 'reconnecting')).length > 0);
+    await plays(page, 'the repeated video plays after connecting again');
+    await fetch(`${API}/api/sessions/${id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${KEY}` } });
+    await sleep(3000);
+    assert.equal((await api('/api/sessions')).filter((session) => session.id === id).length, 0);
+  }
+  await page.evaluate(() => document.querySelector('#p').stop());
+  await play(page, 1);
+  await plays(page, 'the test pattern plays again');
+
   await stopServer();
   const attempts = await until('four reconnect attempts', async () => { const list = await seen(page, 'reconnecting'); return list.length >= 4 && list; });
   assert.deepEqual(attempts.slice(0, 4).map((event) => event.detail.delay), [0, 1000, 2000, 4000]);
@@ -398,4 +476,6 @@ try {
   await browser?.close();
   if (server?.exitCode === null && server.signalCode === null) await stopServer();
   pages.close();
+  camera?.kill('SIGKILL');
+  fs.rmSync(WORK, { recursive: true, force: true });
 }
