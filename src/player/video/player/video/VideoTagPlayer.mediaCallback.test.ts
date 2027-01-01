@@ -22,6 +22,7 @@ const video = (byte: number, frameType: string, frameDuration: number, compositi
 function newPlayer(): Internals {
   vi.stubGlobal('VTTCue', class { constructor(readonly startTime: number, readonly endTime: number, readonly text: string) {} });
   return Object.assign(Object.create(VideoTagPlayer.prototype) as Internals, {
+    audioFormatTimer: null, audioCodecInfo: { codecType: 0, bitrate: 0 }, videoSegments: new WeakSet(),
     playbackFlag: false, videoSamples: [], audioSamples: [], segmentArray: [], boxStartTime: [], baseVideoTime: 500, baseAudioTime: 700, sequenseNum: 1,
     mediaCallback: null, lastInitSegment: null, sourceBuffer: null, timestampTextTrackId: 0, videoElement: { textTracks: [{ addCue: () => {} }] },
     videoInfoBox: { id: 1, width: 64, height: 48, type: 'video', codecType: 'H264', sps: [Uint8Array.of(0x67, 0x42, 0, 0x1e)], pps: [Uint8Array.of(0x68, 0xce)], profileIdc: 66, profileCompatibility: 0, levelIdc: 30 },

@@ -77,7 +77,7 @@ const pages = http.createServer((request, response) => {
 });
 
 /** Adds a player for `channel` (1-based) and plays it in a `<video>` or a `<canvas>`; `window.seen` collects its events. */
-const play = (page, channel, type = 'video') => page.evaluate(({ channel, port, type }) => {
+const play = (page, channel, type = 'video', properties = {}) => page.evaluate(({ channel, port, type, properties }) => {
   document.querySelector('rtsp-over-websocket')?.remove();
   const el = document.createElement('rtsp-over-websocket');
   const attributes = { id: 'p', hostname: '127.0.0.1', port, device: 'camera', channel, profile: 'H.264', username: 'test', password: 'test', width: 640, height: 360, type };
@@ -87,14 +87,16 @@ const play = (page, channel, type = 'video') => page.evaluate(({ channel, port, 
     el.addEventListener(name, ({ detail }) => window.seen.push({ type: name, at: performance.now(), detail: JSON.parse(JSON.stringify(detail)) }));
   }
   document.body.append(el);
+  Object.assign(el, properties);
   el.play();
-}, { channel, port: PORT, type });
+}, { channel, port: PORT, type, properties });
 
 /** Waits for a picture that moves on. */
 async function plays(page, what) {
   const look = () => page.evaluate(() => {
     const video = document.querySelector('#p video');
-    return video && { time: video.currentTime, width: video.videoWidth, frames: video.getVideoPlaybackQuality().totalVideoFrames };
+    return video && { time: video.currentTime, width: video.videoWidth, frames: video.getVideoPlaybackQuality().totalVideoFrames,
+      buffered: Array.from({ length: video.buffered.length }, (_, i) => [video.buffered.start(i), video.buffered.end(i)]), page: document.visibilityState };
   });
   try {
     const first = await until(`${what}: a picture`, async () => { const now = await look(); return now?.width > 0 && now.frames > 0 && now; });
@@ -263,6 +265,87 @@ try {
   assert.ok(recorded.seconds > 3.5 && recorded.seconds < 8, `${recorded.seconds} s`);
   checkFile(recorded, 'vp9', 'recording around an event');
   await page.evaluate(() => document.querySelector('#p').stopEventRecording());
+
+  // Which decoder draws the canvas. Chrome without H.265 shows the way to the built-in one.
+  const warnings = [];
+  page.on('console', (message) => message.text().includes('decoder cannot be used') && warnings.push(message.text()));
+  for (const [channel, codec, name] of [[1, 'H264', 'avc1.42e01e'], [5, 'H265', 'hev1.1.6.L63.B0']]) {
+    const isNative = await page.evaluate((codec) => VideoDecoder.isConfigSupported({ codec }).then(({ supported }) => supported, () => false), name);
+    for (const decoder of ['auto', 'wasm']) {
+      warnings.length = 0;
+      await page.evaluate(() => document.querySelector('#p').stop());
+      await play(page, channel, 'canvas', { videoDecoder: decoder });
+      await showsInCanvas(page, `${codec} in a canvas, ${decoder}`);
+      const rate = await page.evaluate(async () => {
+        let count = 0;
+        const look = () => count++;
+        document.body.addEventListener('rtspframedrawn', look, true);
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        document.body.removeEventListener('rtspframedrawn', look, true);
+        return count / 3;
+      });
+      assert.ok(rate > 25 && rate < 35, `${rate} pictures per second`);
+      assert.equal(warnings.length, decoder === 'auto' && !isNative ? 1 : 0, `native ${isNative}: ${warnings}`);
+      console.log(`ok - ${rate.toFixed(1)} pictures per second (${decoder === 'wasm' ? 'built-in' : isNative ? 'native' : 'native not there, built-in'})`);
+    }
+  }
+
+  await page.evaluate(() => document.querySelector('#p').stop());
+  await play(page, 1, 'video', { targetLatency: 1500 });
+  const latency = () => page.evaluate(() => {
+    const video = document.querySelector('#p video');
+    return video?.buffered.length ? video.buffered.end(video.buffered.length - 1) - video.currentTime : null;
+  });
+  for (const target of [1.5, 0.5]) {
+    await page.evaluate((target) => { document.querySelector('#p').targetLatency = target * 1000; }, target);
+    await sleep(14000);
+    const measured = [];
+    for (let n = 0; n < 10; n++) { measured.push(await latency()); await sleep(200); }
+    const middle = measured.sort((a, b) => a - b)[5];
+    assert.ok(Math.abs(middle - target) < 0.3, `target ${target} s, measured ${measured}`);
+    console.log(`ok - target latency ${target} s: ${middle.toFixed(2)} s`);
+  }
+
+  await page.evaluate(() => {
+    const el = document.querySelector('#p');
+    window.changes = [];
+    el.addEventListener('suspended', ({ detail }) => window.changes.push(detail.suspended));
+    el.suspendWhenHidden = true;
+    el.style.marginTop = '5000px';
+  });
+  await until('suspended', () => page.evaluate(() => document.querySelector('#p').suspended && !document.querySelector('#p').isplay), 9000);
+  await page.evaluate(() => { document.querySelector('#p').style.marginTop = ''; });
+  await until('not suspended', () => page.evaluate(() => !document.querySelector('#p').suspended), 3000);
+  await plays(page, 'plays again when it is seen');
+  assert.deepEqual(await page.evaluate(() => window.changes), [true, false]);
+  await page.evaluate(() => { document.querySelector('#p').suspendWhenHidden = false; });
+
+  await page.evaluate(() => {
+    const el = document.querySelector('#p');
+    window.profiles = [];
+    el.addEventListener('profilechange', ({ detail }) => window.profiles.push(detail.profile));
+    el.style.width = '300px';
+    el.setAutoProfile({ small: 'H.264', large: 'VP9', width: 500 }); // the demo server has one profile per channel: only the change is checked
+    setTimeout(() => { el.style.width = '800px'; }, 2500);
+  });
+  await until('the larger profile', () => page.evaluate(() => window.profiles.length > 0), 8000);
+  assert.deepEqual(await page.evaluate(() => window.profiles), ['VP9']);
+  await page.evaluate(() => document.querySelector('#p').setAutoProfile(null));
+  console.log('ok - changes the profile with the size');
+
+  // As on an iPhone: no MediaSource, but ManagedMediaSource.
+  const phone = await browser.newPage();
+  await phone.addInitScript(() => { window.ManagedMediaSource = window.MediaSource; delete window.MediaSource; });
+  await phone.goto(page.url());
+  await phone.evaluate(() => customElements.whenDefined('rtsp-over-websocket'));
+  await play(phone, 1);
+  await plays(phone, 'plays with ManagedMediaSource');
+  assert.ok(await phone.evaluate(() => { const video = document.querySelector('#p video'); return video.playsInline && video.disableRemotePlayback; }));
+  await phone.close();
+  await page.bringToFront();
+  await page.evaluate(() => document.querySelector('#p').stop());
+  await play(page, 3, 'canvas');
+  await showsInCanvas(page, 'plays in a canvas for an analysis');
 
   for (const type of ['canvas', 'video']) {
     if (type === 'video') {

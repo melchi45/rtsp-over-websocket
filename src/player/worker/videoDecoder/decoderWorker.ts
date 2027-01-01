@@ -1,6 +1,7 @@
 /// <reference path="../../vendor/EmscriptenModule.d.ts" />
 import { AssemblyDecoder, type AssemblyDecoderFrame } from './AssemblyDecoder';
 import { WebCodecsVideoDecoder } from './WebCodecsVideoDecoder';
+import { NativeVideoDecoder } from './NativeVideoDecoder';
 
 // Ported from the legacy player’s Worker/VideoDecoder/decoderWorker — legacy
 // pre-declares the ambient `Module` global here, before `importScripts`-ing
@@ -19,10 +20,11 @@ export interface DecoderWorkerFrame extends AssemblyDecoderFrame {
   cropHeight?: number;
   receiveClock?: unknown;
   playMode?: string;
+  codecInfo?: string | null;
 }
 
 export type DecoderWorkerMessage =
-  | { type: 'createDecoder'; data: string; channelId: number }
+  | { type: 'createDecoder'; data: string; channelId: number; useNative?: boolean }
   | { type: 'terminate' }
   | { type: 'setOutputSize'; data: number }
   | { type: 'setDecoderIndex'; data: number }
@@ -36,7 +38,7 @@ export type DecoderWorkerMessage =
 // isn't used project-wide.
 declare function addEventListener(type: 'message', listener: (event: MessageEvent<DecoderWorkerMessage>) => void, useCapture: boolean): void;
 declare const self: {
-  postMessage(message: unknown): void;
+  postMessage(message: unknown, transfer?: Transferable[]): void;
 };
 
 const ALLOW_FRAME_COUNT = 2.5;
@@ -87,6 +89,10 @@ const DEFAULT_FRAME_RATE = 30;
  * decode latency, for VP8/VP9/AV1. Not a bug to chase.
  */
 let decoder: AssemblyDecoder | WebCodecsVideoDecoder | null = null;
+/** REQ-PLY-169: in place of `decoder`, which follows when it fails. */
+let native: NativeVideoDecoder<DecoderWorkerFrame> | null = null;
+let channel = 0;
+let outputSize = 0;
 let frameRate = DEFAULT_FRAME_RATE;
 let decodedClock = 0;
 let usePacketDrop = true;
@@ -154,21 +160,45 @@ function onDecoderReady(): void {
   isDecoderReady = true;
 }
 
+function createDecoder(codecType: string): void {
+  decoder = codecType === 'H264' || codecType === 'H265' ? new AssemblyDecoder(codecType) : new WebCodecsVideoDecoder(codecType);
+  decoder.channelId = channel;
+  decoder.addListener('onDecoderReady', onDecoderReady);
+}
+
+function createNativeDecoder(codecType: string): void {
+  native = new NativeVideoDecoder<DecoderWorkerFrame>(
+    codecType,
+    (i420, { timeStamp, width, height, cropWidth, cropHeight, receiveClock }) =>
+      self.postMessage({ type: 'decoded', data: { channelId: channel, frame: i420, time: timeStamp, width, height, cropWidth, cropHeight, receiveClock } }, [i420.buffer]),
+    (frames, reason) => {
+      // eslint-disable-next-line no-console
+      console.warn(`the browser's ${codecType} decoder cannot be used (${reason}); going on with the built-in one`);
+      native = null;
+      frameBuffer.push(...frames);
+      createDecoder(codecType);
+      decoder!.setOutputSize(outputSize);
+    }
+  );
+}
+
 function receiveMessage(event: MessageEvent<DecoderWorkerMessage>): void {
   const message = event.data;
   switch (message.type) {
     case 'createDecoder':
-      decoder = message.data === 'H264' || message.data === 'H265' ? new AssemblyDecoder(message.data) : new WebCodecsVideoDecoder(message.data);
-      decoder.channelId = message.channelId;
-      decoder.addListener('onDecoderReady', onDecoderReady);
+      channel = message.channelId;
+      if (message.useNative === true && NativeVideoDecoder.isAvailable) createNativeDecoder(message.data);
+      else createDecoder(message.data);
       break;
     case 'terminate':
       if (decoder !== null) {
         decoder.close();
       }
-      sendMessage('terminated', { channelId: decoder!.channelId });
+      native?.close();
+      sendMessage('terminated', { channelId: channel });
       break;
     case 'setOutputSize':
+      outputSize = message.data;
       if (decoder !== null) {
         decoder.setOutputSize(message.data);
       }
@@ -193,7 +223,9 @@ function receiveMessage(event: MessageEvent<DecoderWorkerMessage>): void {
       // here, just no longer stored.
       break;
     case 'decode':
-      if (decoder !== null) {
+      if (native !== null) {
+        native.decode(message.data);
+      } else if (decoder !== null) {
         if (isDecoderReady) {
           decodeLiveMessage(message.data);
         } else {

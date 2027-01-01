@@ -18,6 +18,7 @@ import { G711AudioDecoder, type G711Mime } from '../../../listen/decoder/G711Aud
 import { G726xAudioDecoder } from '../../../listen/decoder/G726xAudioDecoder';
 import { defaultRealMseCodecString } from '../../../util/codecString';
 import { parseAvcConfigurationRecord, buildAvc1CodecString, type AvcConfigurationRecord } from '../../../util/avcConfigParser';
+import { mediaSourceClass } from '../../../util/mediaSourceClass';
 import { mp4VideoTrack, startCodesToLengths } from '../../../recording/mp4Track';
 import { declareNoReorderInSample } from '../../../util/h264NoReorder';
 import type { MediaStreamVideoTrackGenerator } from '../../../types/mediaStreamTrackGenerator';
@@ -79,6 +80,12 @@ const VIDEO_MAX_VARIANCE_VALUE = 10;
 const VIDEO_MAX_TIMESTAMP_QUEUE = 10;
 const TEN = 10;
 const TIME_SCALE = 10000;
+/** REQ-PLY-170, in seconds. Further away than the first: jump. */
+const TARGET_LATENCY_JUMP = 2;
+const TARGET_LATENCY_TOLERANCE = 0.1;
+const MAX_RATE_CHANGE = 0.15;
+/** REQ-PLY-174, in milliseconds. */
+const AUDIO_FORMAT_WAIT = 300;
 const AAC_FRAME_SAMPLES = 1024;
 // Opus's most common frame size (20ms @ 48000Hz, RFC 7587's fixed clock) —
 // same default OPUSAudioDecoder.ts uses before it knows the real per-packet
@@ -755,7 +762,7 @@ export class VideoTagPlayer extends VideoPlayer {
     }
     if (codecType === 'VP9' || codecType === 'AV1') {
       const candidate = defaultRealMseCodecString(codecType);
-      const realMseSupported = candidate !== null && typeof MediaSource !== 'undefined' && MediaSource.isTypeSupported(`video/mp4;codecs="${candidate}"`);
+      const realMseSupported = candidate !== null && mediaSourceClass()?.isTypeSupported(`video/mp4;codecs="${candidate}"`) === true;
       return !realMseSupported && hasBridgeSupport;
     }
     return false;
@@ -876,9 +883,30 @@ export class VideoTagPlayer extends VideoPlayer {
     this.mjpegFramesSinceKeyFrame = 0;
   }
 
+  private targetLatency: number | null = null;
+  /** REQ-PLY-170, in seconds; `null`: as the player finds best. */
+  setTargetLatency(seconds: number | null): void {
+    this.targetLatency = seconds;
+    if (seconds === null && this.videoElement) (this.videoElement as HTMLVideoElement).playbackRate = 1;
+  }
+
+  /** A little faster or slower, so that nobody notices; not at all when it is near. */
+  private approachTargetLatency(tooMuch: number): void {
+    const change = Math.abs(tooMuch) < TARGET_LATENCY_TOLERANCE ? 0 : Math.min(Math.max(tooMuch / 4, -MAX_RATE_CHANGE), MAX_RATE_CHANGE);
+    const rate = Math.round((1 + change) * 100) / 100;
+    const videoElement = this.videoElement as HTMLVideoElement;
+    if (videoElement.playbackRate !== rate) videoElement.playbackRate = rate;
+  }
+
   private createMediaSource(): void {
     if (this.mediaSource === null || this.mediaSource.readyState === 'ended') {
-      this.mediaSource = new MediaSource();
+      const MediaSourceClass = mediaSourceClass()!;
+      this.mediaSource = new MediaSourceClass();
+      if (!('MediaSource' in globalThis)) {
+        // An iPhone (REQ-PLY-173): the source opens only without AirPlay, and the video would take the whole screen.
+        (this.videoElement as HTMLVideoElement).disableRemotePlayback = true;
+        (this.videoElement as HTMLVideoElement).playsInline = true;
+      }
       (this.videoElement as HTMLVideoElement).src = window.URL.createObjectURL(this.mediaSource);
       this.addMediaSourceEventListener();
     }
@@ -2203,9 +2231,12 @@ export class VideoTagPlayer extends VideoPlayer {
     if (this.videoInfoBox === null) {
       return;
     }
+    const isAudioKnown = this.audioCodecInfo.codecType === this.audioCodecHint;
+    if (!isAudioKnown) this.waitForAudioFormat();
     this.lastInitSegment = initSegment([this.videoInfoBox, this.audioInfo]);
     this.segmentArray.unshift(this.lastInitSegment);
     this.tellMedia({ type: 'init', data: this.lastInitSegment });
+    if (isAudioKnown) this.endWaitForAudioFormat();
     this.appendSegmentToSourceBuffer();
   }
 
@@ -2263,6 +2294,9 @@ export class VideoTagPlayer extends VideoPlayer {
     return buffer;
   }
 
+  /** Segments with video only; those do not depend on the audio format. */
+  private readonly videoSegments = new WeakSet<object>();
+
   private createVideoSegment(boxSize?: number): void {
     if (this.createVideoSegmentTimeout) {
       clearTimeout(this.createVideoSegmentTimeout);
@@ -2298,7 +2332,9 @@ export class VideoTagPlayer extends VideoPlayer {
     }
 
     this.tellSamples(boxInfo, samples);
-    this.pushSegment(mediaSegment(this.sequenseNum, [boxInfo], frameDataBuffer));
+    const segment = mediaSegment(this.sequenseNum, [boxInfo], frameDataBuffer);
+    this.videoSegments.add(segment);
+    this.pushSegment(segment);
     this.sequenseNum++;
 
     this.appendSegmentToSourceBuffer();
@@ -2513,7 +2549,26 @@ export class VideoTagPlayer extends VideoPlayer {
     this.segmentArray.push(segment);
   }
 
+  private audioFormatTimer: ReturnType<typeof setTimeout> | null = null;
+  /**
+   * REQ-PLY-174: holds the first segments until the audio format is known, for a stream that has AAC or Opus sound. It comes with the first
+   * sound, a moment after the first picture, and needs another init segment. After that the browser shows nothing until the next key frame.
+   */
+  private waitForAudioFormat(): void {
+    if (this.playbackFlag || this.lastInitSegment !== null || (this.audioCodecHint !== 'AAC' && this.audioCodecHint !== 'OPUS')) return;
+    this.audioFormatTimer = setTimeout(() => this.endWaitForAudioFormat(), AUDIO_FORMAT_WAIT);
+  }
+  private endWaitForAudioFormat(): void {
+    if (this.audioFormatTimer === null) return;
+    clearTimeout(this.audioFormatTimer);
+    this.audioFormatTimer = null;
+    this.appendSegmentToSourceBuffer();
+  }
+
   private appendSegmentToSourceBuffer(): void {
+    if (this.audioFormatTimer !== null) {
+      return;
+    }
     if (this.sourceBuffer === null || this.sourceBuffer.updating) {
       return;
     }
@@ -2562,7 +2617,7 @@ export class VideoTagPlayer extends VideoPlayer {
 
       try {
         const mimeCodec = `video/mp4;codecs="${this.videoCodecInfo}, ${this.opusActive ? 'opus' : 'mp4a.40.2'}"`;
-        if (MediaSource.isTypeSupported(mimeCodec)) {
+        if (mediaSourceClass()?.isTypeSupported(mimeCodec)) {
           this.sourceBuffer = mediaSource.addSourceBuffer(mimeCodec);
           this.sourceBufferAudioIsOpus = this.opusActive;
         }
@@ -2618,7 +2673,7 @@ export class VideoTagPlayer extends VideoPlayer {
       }
 
       const mimeCodec = `video/mp4;codecs="${this.videoCodecInfo}, ${this.opusActive ? 'opus' : 'mp4a.40.2'}"`;
-      if (MediaSource.isTypeSupported(mimeCodec)) {
+      if (mediaSourceClass()?.isTypeSupported(mimeCodec)) {
         this.sourceBuffer = mediaSource.addSourceBuffer(mimeCodec);
         this.sourceBufferAudioIsOpus = this.opusActive;
       }
@@ -2899,7 +2954,9 @@ export class VideoTagPlayer extends VideoPlayer {
         const catchUpDelay = performance.now() < this.visibilityResumeUntil ? this.defaultDelay * VISIBILITY_RESUME_DELAY_MULTIPLIER : this.defaultDelay;
 
         const latency = videoElement.currentTime === 0 ? endTime - startTime : endTime - videoElement.currentTime;
-        if (latency > this.delay) {
+        if (this.targetLatency !== null && latency <= this.targetLatency + TARGET_LATENCY_JUMP) {
+          this.approachTargetLatency(latency - this.targetLatency);
+        } else if (latency > this.delay) {
           // See `lastLiveCatchUpJumpAt`'s own field comment -- without this,
           // a burst of back-to-back 'updateend' calls (a draining backlog)
           // each re-jumps currentTime the instant endTime grows even a
@@ -2907,7 +2964,7 @@ export class VideoTagPlayer extends VideoPlayer {
           // enough to render.
           const now = performance.now();
           if (now - this.lastLiveCatchUpJumpAt >= MIN_LIVE_CATCHUP_JUMP_INTERVAL_MS) {
-            tempCurrentTime = endTime - catchUpDelay;
+            tempCurrentTime = endTime - (this.targetLatency ?? catchUpDelay);
             if (tempCurrentTime > startTime && tempCurrentTime < endTime) {
               if (!(info.browser === 'Safari' && parseInt(info.browserVersion, 10) >= 14)) {
                 videoElement.currentTime = tempCurrentTime;
@@ -3344,6 +3401,8 @@ export class VideoTagPlayer extends VideoPlayer {
       // reference to this player. Drop them immediately here instead of
       // waiting on that.
       this.segmentArray = [];
+      if (this.audioFormatTimer !== null) clearTimeout(this.audioFormatTimer);
+      this.audioFormatTimer = null;
       this.videoSamples = [];
       this.audioSamples = [];
       this.boxStartTime = [];
@@ -3630,7 +3689,9 @@ export class VideoTagPlayer extends VideoPlayer {
       this.opusActive = isOpus;
       this.opusActiveIsHintOnly = false;
 
-      this.segmentArray = [];
+      // REQ-PLY-174: video stays, with the new init segment before it. The first key frame can still be waiting here, and without it
+      // nothing is shown until the next one.
+      this.segmentArray = this.segmentArray.filter((segment) => this.videoSegments.has(segment));
       this.audioSamples = [];
       this.createInitSegment();
     }
