@@ -8075,3 +8075,8 @@ viewers, and the player connects again by itself.
 `taskkill /T /F` instead, which ends everything the process started. On the server's ports only `node.exe` is ended: for a published port of
 a container the listener is Docker Desktop itself. The state in `netstat` is translated on some Windows versions; a listening socket is
 known by its remote port 0.
+
+## Language of the player's menu: `lang`, not a setting, and not the browser
+
+The menu follows the nearest `lang`, like spelling and fonts do. Following the browser's language instead would put a Korean menu into an English page.
+Both projects that use the player show their own language choice; `wisenet-camera-discovery` writes it to `<html lang>`, so its menu changes along.

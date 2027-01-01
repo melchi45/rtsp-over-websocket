@@ -54,6 +54,7 @@ test cases.*
 | 2026-09-15 | Added REQ-PLY-132 — real bug fix, found via code review right after REQ-PLY-130 shipped: an `earlyFireDetection` capability transition from `false` to `true` left the "Object Detection" row's own `onvifOverlaySwitch`/`visible` flag stale at `true`, so with "Smoke"/"Fire" both still Off, `OnvifOverlay.render()`'s object filter fell through to its unfiltered branch and kept drawing every detected object despite the group's switches all reading Off. The `earlyFireDetection` setter now also resets `onvifOverlaySwitch`/`visible` to Off on this transition. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
 | 2027-01-01 | Checked §3, §4.2–§4.8, §5 and §7 against the code: `type` is not an observed attribute, full list of attributes and 37 events, VP8/VP9/AV1/Opus, `bFrames`, no `jsdom` contract test file. |
 | 2027-01-02 | Stage 5: REQ-SRV-018, 019, 021, 022, 037, 048, 065, 066 |
+| 2027-01-02 | REQ-PLY-175, 176: menu in the language of the page; keyboard and screen reader |
 
 ---
 
@@ -704,6 +705,14 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   picture, and needs another init segment. The player threw away all waiting segments then, often with the first key frame, and after an init segment
   a browser shows nothing until the next key frame. Live, the first segments MUST wait for the audio format, 300 ms at most and only when the SDP
   says that there is such sound, and waiting video segments MUST be kept.
+- **REQ-PLY-175** *(added 2027-01-02)*: The context menu, its tooltips, the skip notice ("10 seconds") and the announcements of REQ-PLY-176 MUST be in the
+  language of the nearest `lang` attribute (the element itself, its ancestors, also through a shadow root), and MUST follow a change of it on the element
+  or on `<html>`. Languages: ko, ja, zh-CN, zh-TW, es, fr, de, pt. Others, and no `lang`, MUST give English. The browser's language is not used. What a
+  row does MUST NOT depend on its text.
+- **REQ-PLY-176** *(added 2027-01-02)*: The context menu MUST be usable with the keyboard (README) and have menu roles and states. No key may leave it.
+  It takes the focus only if the player had it, and gives it back. The player MUST have the role `group` and a name by default, which `role` and `aria-label`
+  on the element replace. A lost stream, its return and giving up MUST each be announced once (`role="status"`). The network ball MUST be a button whose
+  name says the state. With `prefers-reduced-motion: reduce`, endless blinking MUST stand still in its alarm color. The player MUST NOT become a tab stop by itself.
 - **REQ-PLY-173** *(added 2027-01-01)*: Where there is no `MediaSource` but a `ManagedMediaSource` (iPhone, Safari 17.1), the player MUST use that, with
   `disableRemotePlayback` and `playsInline` set on the `<video>`.
 - **REQ-PLY-172** *(added 2027-01-01)*: `setAutoProfile({ small, large, width })` MUST play the profile `small` while the element is narrower than `width`

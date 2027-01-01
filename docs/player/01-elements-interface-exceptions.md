@@ -76,6 +76,7 @@
 | 2027-01-01 | Added `setAudioOutput()`/`audioOutput`, `requestPictureInPicture()`/`exitPictureInPicture()`/`pictureInPicture`, `shortcuts` (`util/shortcuts.ts`), `capture(filename, { overlay })` and `onvifFrameTimeout` (REQ-PLY-160 to 164) |
 | 2027-01-01 | Added "Recording": `startRecording()`, `startEventRecording()`, `setPictureCallback()` (REQ-PLY-165 to 168); 41 events |
 | 2027-01-01 | Added `videoDecoder`, `targetLatency`, `suspendWhenHidden`, `setAutoProfile()` (REQ-PLY-169 to 172); 43 events |
+| 2027-01-02 | Context menu: language of the page, keyboard, roles; name and announcements of the player |
 
 ---
 
@@ -2033,3 +2034,14 @@ unrelated** class — the legacy SUNAPI HTTP error shape — and does **not** ex
       class RTSPOverWebSocket
       RTSPOverWebSocket ..> SunapiError : instanceof-checks (updateSunapiManager, dead branch)
   ```
+
+## Language and accessibility of the element
+
+`contextmenuDiv()` builds the menu in English, without roles. Then `prepareMenu()` (`elements/contextMenuAccess.ts`) marks each text it knows with
+`data-text="<English text>"`, and gives every row a role. `updateMenu()` writes the texts in the language of the page (`util/language.ts`) and the
+`aria-checked` and `aria-expanded` states. It runs when the menu opens, after a group is opened or closed, when the sound changes, and when `lang` changes.
+
+The click handler looks at `data-text`, never at the visible text. A new row therefore needs its English text in `util/language.ts` (the compiler then asks
+for the other languages) and, if it is a plain row, its state in `updateContextMenu()`.
+
+Role and name of the player are set through `ElementInternals`, so the page finds no attribute that it did not set.
