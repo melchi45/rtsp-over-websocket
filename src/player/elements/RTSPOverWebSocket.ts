@@ -3,6 +3,7 @@ import { RTSPOverWebSocketError } from '../exceptions/RTSPOverWebSocketError';
 import { AuthError } from '../exceptions/AuthError';
 import { SunapiError } from '../exceptions/SunapiError';
 import { fromHex, toHex } from '../util/hex';
+import { DEFAULT_RECONNECT_MAX_DELAY_MS, ReconnectPolicy } from './ReconnectPolicy';
 import { formatBytes, formatBps } from '../util/formatBytes';
 import { getElementByAttributeValue } from '../util/getElementByAttributeValue';
 import { exitDocumentFullscreen, isElementFullscreen, requestElementFullscreen, shouldToggleFullscreenOnKey } from '../util/fullscreen';
@@ -222,6 +223,9 @@ export class RTSPOverWebSocket extends HTMLElement {
   private _gmt = 0;
   private _withErrorStop = false;
   private _retryFlag = true;
+  /** REQ-PLY-157. */
+  private readonly reconnectPolicy = new ReconnectPolicy();
+  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private _useLoading = false;
   // Issue #6: the last fullscreen state exitHandler() saw for *this* element, so it only reacts (and
   // dispatches `changefullscreen`) when this element enters or leaves fullscreen. The `fullscreen`
@@ -724,7 +728,9 @@ export class RTSPOverWebSocket extends HTMLElement {
       'limitheight',
       'android',
       'debug',
-      'audioencodermode'
+      'audioencodermode',
+      'reconnectmaxattempts',
+      'reconnectmaxdelay'
     ];
   }
 
@@ -902,6 +908,14 @@ export class RTSPOverWebSocket extends HTMLElement {
       }
       case 'network': {
         this._network = newValue === 'true' || newValue === '';
+        break;
+      }
+      case 'reconnectmaxattempts': {
+        this.reconnectPolicy.maxAttempts = this.reconnectSetting(newValue ?? 0);
+        break;
+      }
+      case 'reconnectmaxdelay': {
+        this.reconnectPolicy.maxDelay = this.reconnectSetting(newValue ?? DEFAULT_RECONNECT_MAX_DELAY_MS);
         break;
       }
       case 'gmt': {
@@ -2452,6 +2466,72 @@ export class RTSPOverWebSocket extends HTMLElement {
   }
   set volume(v: number) {
     this.setAudioVolume(v);
+  }
+
+  /** REQ-PLY-157: how often to connect again after a lost stream; 0 (default): without limit. */
+  get reconnectMaxAttempts(): number {
+    return this.reconnectPolicy.maxAttempts;
+  }
+  set reconnectMaxAttempts(v: number) {
+    this.setAttribute('reconnectmaxattempts', String(this.reconnectSetting(v)));
+  }
+
+  /** REQ-PLY-157: the longest wait between two attempts, in milliseconds. 0: never wait. */
+  get reconnectMaxDelay(): number {
+    return this.reconnectPolicy.maxDelay;
+  }
+  set reconnectMaxDelay(v: number) {
+    this.setAttribute('reconnectmaxdelay', String(this.reconnectSetting(v)));
+  }
+
+  private reconnectSetting(v: unknown): number {
+    const value = v === null || v === undefined || v === '' ? NaN : Number(v);
+    if (!Number.isInteger(value) || value < 0) {
+      throw new RTSPOverWebSocketError({
+        channelId: this.channel,
+        elementId: this.getAttribute('id') ?? undefined,
+        errorCode: fromHex('0x0414'),
+        place: 'RTSPOverWebSocket.ts:reconnectSetting',
+        message: 'a reconnect setting must be a whole number, 0 or more'
+      });
+    }
+    return value;
+  }
+
+  private cancelReconnect(): void {
+    if (this.reconnectTimer !== null) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+  }
+
+  /** REQ-PLY-157: connects again after a lost stream that is already stopped here. */
+  private reconnect(errorCode: number): void {
+    const next = this.reconnectPolicy.next();
+    if (next === null) {
+      const attempts = this.reconnectPolicy.count;
+      this._retryFlag = false;
+      this.dispatch('reconnectfailed', { error: errorCode, attempts });
+      this.dispatch('statechange', { error: errorCode, readyState: this.readyState, message: `gave up after ${attempts} reconnect attempts` });
+      return;
+    }
+    const player = this.player;
+    this.dispatch('reconnecting', { error: errorCode, attempt: next.attempt, maxAttempts: this.reconnectPolicy.maxAttempts, delay: next.delay });
+    // A listener may have called stop() or play(), or discarded the player.
+    if (this.reconnectPolicy.count !== next.attempt || this.player !== player) return;
+    if (next.delay === 0) {
+      this.startPlay();
+      return;
+    }
+    this.cancelReconnect();
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      // The page discards the player to change the camera: not ours to start then.
+      if (this.player !== player) return;
+      try {
+        this.startPlay();
+      } catch (error) {
+        console.error('RTSPOverWebSocket: reconnect failed to start', error);
+      }
+    }, next.delay);
   }
 
   get loading(): boolean {
@@ -5328,6 +5408,7 @@ export class RTSPOverWebSocket extends HTMLElement {
             snapshotElement.classList.add('hidden');
           }
           this._retryFlag = true;
+          this.reconnectPolicy.onPlaying();
           this.info.device.retry = false;
         } else if (error.currentState === 'Pause') {
           this._readyState = RTSPOverWebSocketPlayState.PAUSED;
@@ -5464,7 +5545,7 @@ export class RTSPOverWebSocket extends HTMLElement {
             } catch (stopError) {
               console.error((stopError as RTSPOverWebSocketError).errorCode);
             }
-            this.play();
+            this.reconnect(error.errorCode);
           } else {
             this.dispatch('statechange', { error: error.errorCode, readyState: this.readyState, message: error.description });
           }
@@ -6423,6 +6504,12 @@ export class RTSPOverWebSocket extends HTMLElement {
   // ================= playback control methods =================
 
   play(): void {
+    this.cancelReconnect();
+    this.reconnectPolicy.reset();
+    this.startPlay();
+  }
+
+  private startPlay(): void {
     this._timestampsSuspended = false; // issue #7: a new session reports positions again
     this.info.media.requestInfo.cmd = 'open';
 
@@ -7379,6 +7466,8 @@ export class RTSPOverWebSocket extends HTMLElement {
   }
 
   stop(): void {
+    this.cancelReconnect();
+    if (!this._withErrorStop) this.reconnectPolicy.reset();
     if (this.player === undefined || this.player === null) {
       throw new RTSPOverWebSocketError({
         channelId: this.channel,

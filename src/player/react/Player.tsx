@@ -275,6 +275,12 @@ export const Player = forwardRef<PlayerHandle, PlayerProps>((props, ref) => {
       setPlayState(detail.readyState);
       listenersRef.current?.onStateChange?.(detail);
     };
+    const onReconnecting = (event: Event): void => {
+      listenersRef.current?.onReconnecting?.((event as CustomEvent).detail);
+    };
+    const onReconnectFailed = (event: Event): void => {
+      listenersRef.current?.onReconnectFailed?.((event as CustomEvent).detail);
+    };
     const onTimestamp = (event: Event): void => {
       listenersRef.current?.onTimestamp?.((event as CustomEvent).detail);
     };
@@ -387,6 +393,8 @@ export const Player = forwardRef<PlayerHandle, PlayerProps>((props, ref) => {
     player.addEventListener('timestamp', onTimestamp);
     player.addEventListener('capture', onCapture);
     player.addEventListener('statistics', onStatistics);
+    player.addEventListener('reconnecting', onReconnecting);
+    player.addEventListener('reconnectfailed', onReconnectFailed);
     player.addEventListener('backupstatechange', onBackupState);
     player.addEventListener('changeplayermode', onPlayerModeChanged);
     player.addEventListener('instantplayback', onInstantPlayback);
