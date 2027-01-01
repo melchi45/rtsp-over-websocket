@@ -140,6 +140,61 @@ try {
   await page.evaluate(() => document.querySelector('#p').stop());
   await play(page, 1, 'canvas');
   await showsInCanvas(page, 'H.264 test pattern plays in a canvas');
+  // The canvas is playing: a green box over a known place has to be in the captured picture, at that place.
+  for (const type of ['canvas', 'video']) {
+    if (type === 'video') {
+      await page.evaluate(() => document.querySelector('#p').stop());
+      await play(page, 1);
+      await plays(page, 'plays for a capture');
+    }
+    const found = await page.evaluate(async () => {
+      const el = document.querySelector('#p');
+      el.setAttribute('style', 'display:block;width:800px;height:360px'); // wider than the picture
+      const layer = el.onvifOverlay.visibleLayers[0] ?? (el.onvifOverlay.setVisible(true), el.onvifOverlay.visibleLayers[0]);
+      const box = Object.assign(document.createElement('div'), { textContent: 'x' });
+      const wrapper = el.rtspOverWebSocketWrapperElement;
+      const scale = Math.min(wrapper.clientWidth / 640, wrapper.clientHeight / 360);
+      const left = (wrapper.clientWidth - 640 * scale) / 2 + 300 * scale, top = (wrapper.clientHeight - 360 * scale) / 2 + 150 * scale;
+      box.style.cssText = `position:absolute;left:${left}px;top:${top}px;width:${40 * scale}px;height:${40 * scale}px;background:rgb(1,254,3);color:rgb(1,254,3)`;
+      layer.append(box);
+      const capture = (overlay) => new Promise((resolve) => {
+        const listener = ({ detail }) => { el.removeEventListener('capture', listener); resolve(detail); };
+        el.addEventListener('capture', listener);
+        el.capture(undefined, { overlay });
+      });
+      const look = async ({ blob, overlay }) => {
+        const bitmap = await createImageBitmap(blob);
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext('2d');
+        context.drawImage(bitmap, 0, 0);
+        const green = (x, y) => { const [r, g, b] = context.getImageData(x, y, 1, 1).data; return r < 20 && g > 240 && b < 20; };
+        return { size: [bitmap.width, bitmap.height], overlay, inside: [[305, 155], [335, 185]].every(([x, y]) => green(x, y)), outside: [[294, 170], [346, 170], [320, 144], [320, 196]].some(([x, y]) => green(x, y)) };
+      };
+      const answers = [await look(await capture(true)), await look(await capture(false))];
+      box.remove();
+      return answers;
+    });
+    assert.deepEqual(found[0], { size: [640, 360], overlay: true, inside: true, outside: false });
+    assert.equal(found[1].inside, false);
+    console.log(`ok - capture with the event boxes, ${type}`);
+  }
+
+  await page.evaluate(() => document.querySelector('#p').setAudioOutput(''));
+  const refused = await page.evaluate(() => document.querySelector('#p').setAudioOutput('no-such-device').then(() => null, (error) => error.name));
+  assert.ok(['NotFoundError', 'SecurityError'].includes(refused), refused);
+  assert.equal(await page.evaluate(() => document.querySelector('#p').audioOutput), '');
+  console.log('ok - an unknown speaker is refused and the old one stays');
+
+  await page.evaluate(() => { const el = document.querySelector('#p'); el.shortcuts = true; el.focus(); });
+  await page.keyboard.press('p');
+  await until('picture-in-picture', () => page.evaluate(() => document.querySelector('#p').pictureInPicture), 5000);
+  await page.keyboard.press('p');
+  await until('no picture-in-picture', () => page.evaluate(() => !document.querySelector('#p').pictureInPicture), 5000);
+  console.log('ok - picture-in-picture with a key');
+  const muted = await page.evaluate(() => document.querySelector('#p').ismute);
+  await page.keyboard.press('m');
+  await until('the sound changes', () => page.evaluate((muted) => document.querySelector('#p').ismute !== muted, muted), 5000);
+  console.log('ok - sound with a key');
+
   // No AV1: ffmpeg before 9.0 cannot send it to MediaMTX.
   for (const [index, codec] of ['VP8', 'VP9', 'MJPEG'].entries()) {
     await startSession(codec, index + 1);

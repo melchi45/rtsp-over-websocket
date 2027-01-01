@@ -8,6 +8,7 @@
 
 | Date | Change |
 | --- | --- |
+| 2027-01-01 | Added TC-PLY-160 to TC-PLY-164. |
 | 2027-01-01 | Added TC-PLY-158 and TC-PLY-159. |
 | 2027-01-01 | Added TC-PLY-157, TC-SRV-017 and TC-SRV-064; `npm run test:server` and `npm run test:e2e`. |
 | 2026-12-31 | Added TC-PLY-156 for REQ-PLY-156. |
@@ -231,6 +232,10 @@ Legend: **Auto** = covered by an existing automated test · **Manual** = exercis
 | TC-PLY-149e | REQ-PLY-149 | jsdom; the player is the fullscreen element | `keyup` F11 on `document` | One `exitFullscreen()`. `util/fullscreen.test.ts` covers the key rules (editable targets, `defaultPrevented`, focus) with plain objects. |
 | TC-PLY-150 | REQ-PLY-150 | jsdom; one player with a stub transport and `GMT = 9` | Timestamp 16:48:15; `stop()`; set `startTime` 18:36:32; timestamp 16:48:16 (late frame); clear the suspension (as `play()` does); timestamp 18:36:33 | After the late frame `_localTimestamp` stays `null`, `currentTimestamp` equals `startTime`, no `timestamp` event; after the suspension is cleared both update and one event is dispatched. Without the fix `_localTimestamp` becomes 01:48:16 local. |
 | TC-PLY-151 | REQ-PLY-151 | `VideoTagPlayer` timing fields only; first video frame at a fixed UTC time | First audio frame 29 s before, 30 s after, 650 ms after and 100 ms before it in Live; 29 s before it in Playback | 29 s and 30 s: audio starts at the video position and the next frame is accepted. 650 ms: placed by the clock. 100 ms before: skipped, as before. Playback: unchanged. `video/player/video/VideoTagPlayer.audioClock.test.ts`. |
+| TC-PLY-160, 163 | REQ-PLY-160, 163 | `RTSPOverWebSocket.stage2.test.ts`; `npm run test:e2e` presses P and M |
+| TC-PLY-161 | REQ-PLY-161 | `npm run test:e2e`: an unknown speaker is refused. Manual: two real speakers, in both renderers |
+| TC-PLY-162 | REQ-PLY-162 | `npm run test:e2e` |
+| TC-PLY-164 | REQ-PLY-164 | `npm run test:e2e`: a box is in the picture at its place, in both renderers, with bars beside the video; not without `overlay` |
 | TC-PLY-159 | REQ-PLY-159 | `mp4Generator.test.ts`: the flag of each sample, and unchanged segments for the other codecs; `npm run test:e2e` plays VP9 with sound in a `<video>`. AV1 is not played by a test: ffmpeg before 9.0 cannot send it |
 | TC-PLY-158 | REQ-PLY-158 | `MediaRouter.type.test.ts`; `npm run test:e2e` plays VP8, VP9 and MJPEG in a `<video>` and in a `<canvas>` |
 | TC-PLY-157 | REQ-PLY-157 | `RTSPOverWebSocket.reconnect.test.ts`: the waits and their limit; a stream that worked starts the count again, one that broke at once does not; giving up; `stop()`, `play()` and a discarded player during a wait, and from a listener; the settings |

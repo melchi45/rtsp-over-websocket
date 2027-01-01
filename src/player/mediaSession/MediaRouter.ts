@@ -251,6 +251,8 @@ export interface AudioPlayerLike {
    *  to-AAC encode tier. Optional: `AudioPlayerAAC` (the unused second implementation, see
    *  `06-listen-audio.md`) has no AAC decoder of its own to select. */
   audioEncoderMode?: string;
+  /** REQ-PLY-161. */
+  setSinkId?(sinkId: string): Promise<void>;
 }
 
 export interface TalkLike {
@@ -592,6 +594,20 @@ export class MediaRouter {
     }
   }
 
+  /** REQ-PLY-161: the speaker, also for a player that is made later. Rejects when it cannot be used. */
+  private sinkId = '';
+  async setSinkId(sinkId: string): Promise<void> {
+    const before = this.sinkId;
+    this.sinkId = sinkId;
+    try {
+      await this.audioPlayer?.setSinkId?.(sinkId);
+      await (this.videoElement as { setSinkId?(id: string): Promise<void> } | null | undefined)?.setSinkId?.(sinkId);
+    } catch (error) {
+      this.sinkId = before;
+      throw error;
+    }
+  }
+
   /** REQ-PLY-153. */
   set mediaCallback(callback: MediaCallback | null) {
     this._mediaCallback = callback;
@@ -898,6 +914,9 @@ export class MediaRouter {
             }
           }
           self.player.init(self.videoElement);
+          if (self.sinkId !== '') {
+            self.setSinkId(self.sinkId).catch((error) => console.error('the chosen speaker cannot be used:', error));
+          }
           self.player.ControlVolume?.(self.mute ? 'off' : 'on');
           self.player.ControlVolume?.(self.getAudioVolume());
           self.videoCodec = streamData.codecType;
@@ -1169,6 +1188,7 @@ export class MediaRouter {
       // than through `audioInit()`'s signature so the (unused) `AudioPlayerAAC` implementation,
       // which has no AAC decoder to select, needs no change.
       this.audioPlayer.audioEncoderMode = this._audioEncoderMode;
+      if (this.sinkId !== '') void this.audioPlayer.setSinkId?.(this.sinkId); // no context yet: cannot fail
       if (this.getAudioVolume() !== 0) {
         this.audioPlayer.ControlVolume(this.getAudioVolume());
       }

@@ -9,6 +9,7 @@ test cases.*
 
 | Date | Change |
 | --- | --- |
+| 2027-01-01 | Added REQ-PLY-160 to REQ-PLY-164: old event boxes, the speaker, Picture-in-Picture, shortcuts, capture with the overlay. |
 | 2027-01-01 | Added REQ-PLY-158 (`type` and `codec` for VP8, VP9 and AV1) and REQ-PLY-159 (key frames of VP9 and AV1 segments). |
 | 2027-01-01 | Added REQ-PLY-157 (connecting again after a lost stream), REQ-SRV-017 (test pattern source) and REQ-SRV-064 (`RTSP_WS_HOST`). |
 | 2026-12-31 | Added REQ-PLY-156: a `statistics` event with the received data. |
@@ -695,6 +696,17 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `util/fullscreen.ts`. **Behavior change for hosts:** a host that answers `changefullscreen` by writing
   `fullscreen = !fullscreen` (wisenet-camera-discovery's FR-11.1, kept from its legacy page) now exits
   fullscreen right after entering it, because the setter acts; such a host must drop that echo.
+- **REQ-PLY-164** *(added 2027-01-01)*: `capture(filename, { overlay: true })` MUST put the event boxes and labels that are shown into the picture,
+  at their place and in the size of the video. If that fails, the picture comes without them; `overlay` in the `capture` event says which.
+- **REQ-PLY-163** *(added 2027-01-01)*: With the attribute or property `shortcuts` (off by default), and only while the player has the focus: Space or
+  K pause and resume, M sound, F fullscreen, C capture with the overlay, P Picture-in-Picture, arrow up and down the volume. Keys with Ctrl, Alt
+  or Meta, keys typed into a field, and keys that the page handled MUST be left alone.
+- **REQ-PLY-162** *(added 2027-01-01)*: `requestPictureInPicture()`, `exitPictureInPicture()` and `pictureInPicture`, for the `<video>` renderer. Anything
+  else MUST be rejected with `NotSupportedError`. The event boxes are not in that window.
+- **REQ-PLY-161** *(added 2027-01-01)*: `setAudioOutput(deviceId)` MUST choose the speaker in both renderers, also for later streams of the
+  element. It rejects when the speaker cannot be used, and the one before stays.
+- **REQ-PLY-160** *(added 2027-01-01)*: While a stream plays, the boxes of the last ONVIF frame MUST disappear when no new frame has come for
+  `onvifFrameTimeout` ms (default 5000; 0: never). In a pause they stay. Event labels are not affected: they end with their own event.
 - **REQ-PLY-159** *(added 2027-01-01)*: In the MP4 segments of VP9 and AV1, each sample MUST say whether it is a key frame. Chrome believes
   this for these two; the first sample of every segment was always called one. When the player started the media again because the audio
   format became known, the browser decoded from a picture that was none, and the video failed. H.264, H.265 and MJPEG segments stay as they were.

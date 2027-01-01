@@ -512,6 +512,14 @@ export class OnvifOverlay {
    *  combined label-text list `renderBottomEventLabels()` builds. */
   private readonly bottomEventLabelPool: HTMLDivElement[] = [];
 
+  /** What is shown now, for a capture with the overlay (REQ-PLY-164). */
+  get visibleLayers(): HTMLElement[] {
+    return [
+      this.container, this.temperatureContainer, this.differenceContainer, this.earlyFireDetectionContainer,
+      this.motionDetectionContainer, this.temperatureRoiContainer, this.bottomEventLabelsContainer
+    ].filter((layer) => !layer.hidden);
+  }
+
   constructor(hostElement: HTMLElement) {
     this.container = document.createElement('div');
     this.container.setAttribute('class', 'onvif-overlay');

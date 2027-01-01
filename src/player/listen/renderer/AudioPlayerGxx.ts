@@ -68,6 +68,13 @@ export class AudioPlayerGxx extends AudioPlayer {
    *  `MediaRouter.createAudioPlayer()`; left at `'auto'` when nothing sets it. */
   audioEncoderMode = 'auto';
 
+  /** REQ-PLY-161: '' is the default speaker. Kept for a context that is made later. */
+  private sinkId = '';
+  async setSinkId(sinkId: string): Promise<void> {
+    this.sinkId = sinkId;
+    await (this.audioContext as (AudioContext & { setSinkId?(id: string): Promise<void> }) | null | undefined)?.setSinkId?.(sinkId);
+  }
+
   constructor(
     private readonly audioContextFactory: () => AudioContext = () => new AudioContext(),
     private readonly aacAudioDecoderFactory: AACAudioDecoderFactory = defaultAACAudioDecoderFactory
@@ -267,6 +274,9 @@ export class AudioPlayerGxx extends AudioPlayer {
         this.biquadFilter.frequency.value = 1000;
         this.biquadFilter.gain.value = 25;
         this.gainInNode.connect(this.audioContext.destination);
+      }
+      if (this.sinkId !== '') {
+        this.setSinkId(this.sinkId).catch((error) => console.error('the chosen speaker cannot be used:', error));
       }
 
       this.ControlVolume(volume);

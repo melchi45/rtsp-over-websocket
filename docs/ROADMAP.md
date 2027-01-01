@@ -11,6 +11,7 @@ entry this document supersedes as the canonical list.*
 
 | Date | Change |
 | --- | --- |
+| 2027-01-01 | Stage 2 done (M-12 to M-16) |
 | 2027-01-01 | M-1 and the `type` item of stage 2 done |
 | 2027-01-01 | Added "Stages": M-6 to M-36, new features in six stages. Stage 1 is done |
 | 2026-09-17 | M-4: fixed a real bug (REQ-PLY-147) reported directly by the user — the Motion Detection ROI "ROI N" label's static `translateY(-100%)` pushed it outside the video's own visible bounds whenever the ROI sat near the top of the frame; now flips below the box's top edge below `LABEL_MIN_TOP_MARGIN_PX` of clearance, reusing REQ-PLY-140's own object-label flip logic |
@@ -75,11 +76,11 @@ M-1 belongs here.
 | ID | Area | Milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
 | M-11 | Player | `type` (`video`/`canvas`) also for VP8, VP9 and AV1 | Done | REQ-PLY-158. Its test found a bug: VP9 with sound did not play in a `<video>` (REQ-PLY-159). |
-| M-12 | Player | Event boxes disappear when no new metadata comes | Planned | M-4's known gap. |
-| M-13 | Player | Choose the speaker for the sound | Planned | `setSinkId()`. |
-| M-14 | Player | Picture-in-Picture | Planned | Video mode only. |
-| M-15 | Player | Keyboard shortcuts | Planned | Only Alt+Enter exists. Must be off by default: consumers have their own keys. |
-| M-16 | Player | Capture with the event boxes on it | Planned | — |
+| M-12 | Player | Event boxes disappear when no new metadata comes | Done | REQ-PLY-160. |
+| M-13 | Player | Choose the speaker for the sound | Done | REQ-PLY-161. Not heard with two real speakers yet. |
+| M-14 | Player | Picture-in-Picture | Done | REQ-PLY-162. Video mode only, without the event boxes. |
+| M-15 | Player | Keyboard shortcuts | Done | REQ-PLY-163. Off by default. |
+| M-16 | Player | Capture with the event boxes on it | Done | REQ-PLY-164. |
 
 ### Stage 3 — recording and analysis
 
