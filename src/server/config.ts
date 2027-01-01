@@ -7,6 +7,8 @@ import path from 'node:path';
 // (see attachRtspOverWebSocketServer in index.ts) — no separate port.
 export const HTTP_PORT = parseInt(process.env.RTSP_WS_HTTP_PORT || '4000', 10);
 export const HTTPS_PORT = parseInt(process.env.RTSP_WS_HTTPS_PORT || '4001', 10);
+/** Address the server listens on. Unset: every network interface. `127.0.0.1`: this computer only. */
+export const LISTEN_HOST = process.env.RTSP_WS_HOST || undefined;
 export const MEDIAMTX_RTSP_PORT = parseInt(process.env.MEDIAMTX_RTSP_PORT || '8554', 10);
 export const MEDIAMTX_API_PORT = parseInt(process.env.MEDIAMTX_API_PORT || '9997', 10);
 export const MEDIAMTX_HOST = '127.0.0.1';

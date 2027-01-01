@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { resolveYtDlpBinary } from '../config';
-import { RESOLUTION_LADDER } from '../types';
+import { RESOLUTION_LADDER, TEST_PATTERN_URL } from '../types';
 import type { YoutubeProbeResult } from '../types';
 
 const execFileAsync = promisify(execFile);
@@ -76,7 +76,23 @@ export function isYtDlpVersionStale(version: string): boolean {
   return ageDays > YT_DLP_STALE_WARNING_DAYS;
 }
 
+/** What a probe of TEST_PATTERN_URL answers: every size, no end. */
+function testPatternProbe(): YoutubeProbeResult {
+  return {
+    youtubeUrl: TEST_PATTERN_URL,
+    videoId: 'test-pattern',
+    title: 'Test pattern',
+    durationSec: null,
+    maxHeight: Math.max(...RESOLUTION_LADDER.map((r) => r.height)),
+    availableResolutions: RESOLUTION_LADDER,
+    sourceVideoCodecs: [],
+    sourceAudioCodecs: []
+  };
+}
+
 export async function probeYoutubeVideo(youtubeUrl: string): Promise<YoutubeProbeResult> {
+  if (youtubeUrl === TEST_PATTERN_URL) return testPatternProbe();
+
   let stdout: string | undefined;
   let lastError: unknown;
   for (let attempt = 1; attempt <= PROBE_RETRY_COUNT + 1; attempt++) {

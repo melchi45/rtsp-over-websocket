@@ -24,6 +24,10 @@ export const RESOLUTION_LADDER: ResolutionOption[] = [
   { label: '144p', height: 144, width: 256 }
 ];
 
+/** `youtubeUrl` value that selects ffmpeg's own generated picture and tone instead of a YouTube
+ * video: no internet, no yt-dlp, never ends. Made for testing. */
+export const TEST_PATTERN_URL = 'test:pattern';
+
 export interface YoutubeProbeResult {
   youtubeUrl: string;
   videoId: string;
@@ -46,6 +50,7 @@ export interface CodecAvailability {
 }
 
 export interface CreateSessionRequest {
+  /** An http(s) YouTube URL, or TEST_PATTERN_URL. */
   youtubeUrl: string;
   resolutionHeight: number;
   videoCodec: VideoCodec;

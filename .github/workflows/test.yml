@@ -1,0 +1,50 @@
+name: Test
+
+# Unit tests, both builds, and the end-to-end test: the real server and the
+# built player in Chrome, with a generated test pattern (no YouTube). Also
+# called by both publish workflows, so nothing is published that fails here.
+
+on:
+  pull_request: {}
+  workflow_call: {}
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+env:
+  MEDIAMTX_VERSION: v1.19.3
+  MEDIAMTX_SHA256: a7ba21268fccda3ebc43fdad76b87fddb85ce77e725b5cb637bca724b5394fbe
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      # package-lock.json is not committed, so no `npm ci`.
+      - run: npm install
+
+      - run: npm run test:player
+
+      - run: npm run test:server
+
+      - run: npm run build:player && npm run build:server
+
+      - name: Install ffmpeg and MediaMTX
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -y -q ffmpeg
+          curl -fsSL -o /tmp/mediamtx.tar.gz "https://github.com/bluenviron/mediamtx/releases/download/${MEDIAMTX_VERSION}/mediamtx_${MEDIAMTX_VERSION}_linux_amd64.tar.gz"
+          echo "${MEDIAMTX_SHA256}  /tmp/mediamtx.tar.gz" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/mediamtx" && tar xzf /tmp/mediamtx.tar.gz -C "$RUNNER_TEMP/mediamtx"
+
+      - name: End-to-end test
+        env:
+          MEDIAMTX_BIN: ${{ runner.temp }}/mediamtx/mediamtx
+        run: npm run test:e2e
