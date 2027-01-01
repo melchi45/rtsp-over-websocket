@@ -49,9 +49,17 @@ function resolveBinary() {
   return fs.existsSync('/opt/mediamtx/mediamtx') ? '/opt/mediamtx/mediamtx' : null;
 }
 
-function resolveConfig() {
+/** mediamtx only looks for its mediamtx.yml in the current folder. Without one it refuses every stream
+ * ("400 Bad Request"), so the one that comes with the program is used. */
+function resolveConfig(bin) {
   if (process.env.MEDIAMTX_CONFIG) return process.env.MEDIAMTX_CONFIG;
-  return fs.existsSync(DEFAULT_CONFIG) ? DEFAULT_CONFIG : null;
+  const beside = [path.dirname(bin)];
+  try {
+    beside.push(path.dirname(fs.realpathSync(bin))); // bin may be a link
+  } catch {
+    // starting it reports the error
+  }
+  return [...beside.map((dir) => path.join(dir, 'mediamtx.yml')), DEFAULT_CONFIG].find((file) => fs.existsSync(file)) || null;
 }
 
 async function main() {
@@ -70,7 +78,8 @@ async function main() {
     return;
   }
 
-  const config = resolveConfig();
+  const config = resolveConfig(bin);
+  if (!config) console.warn('[ensure-mediamtx] WARNING: no mediamtx.yml found — MediaMTX will refuse every session. Put it beside the program, or set MEDIAMTX_CONFIG.');
   const args = config ? [config] : [];
   console.log(`[ensure-mediamtx] starting '${bin}${config ? ` ${config}` : ''}' (nothing was reachable at ${HOST}:${PORT}) ...`);
 

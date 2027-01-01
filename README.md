@@ -760,7 +760,7 @@ Each `start:server*` script first stops an earlier copy of the server, then runs
 server. `ensure-yt-dlp.js` downloads the latest `yt-dlp` to `~/.local/bin/yt-dlp` if that file does not exist yet, and
 the server prefers that copy over the one on `PATH`. `ensure-mediamtx.js` works like this: if nothing is already reachable on
 `127.0.0.1:8554`, it starts `mediamtx` (binary resolved from `MEDIAMTX_BIN`, PATH, or `/opt/mediamtx/mediamtx`;
-config from `MEDIAMTX_CONFIG` or `/opt/mediamtx/mediamtx.yml` if present) and records its pid, so `npm run
+config from `MEDIAMTX_CONFIG`, else the `mediamtx.yml` beside the program, else `/opt/mediamtx/mediamtx.yml`) and records its pid, so `npm run
 stop:server` can later stop that same instance. If MediaMTX is *already* reachable — started manually, or an
 instance shared with something else — neither script touches its lifecycle; it's left running as-is.
 
