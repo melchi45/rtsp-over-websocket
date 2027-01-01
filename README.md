@@ -620,7 +620,7 @@ el.play();
 // el.pause() / el.stop() / el.seeking(...) / etc. — see docs/player/01-elements-interface-exceptions.md
 ```
 
-`error`/`statechange` above are two of **41 events** the element can dispatch (`meta`, `waiting`,
+`error`/`statechange` above are two of **43 events** the element can dispatch (`meta`, `waiting`,
 `capture`, `statistics`, every `change*` attribute-change notification, ...) — see
 [docs/player/01-elements-interface-exceptions.md](docs/player/01-elements-interface-exceptions.md)'s
 `RTSPOverWebSocket` section (`dispatch()`) for each event's `detail` shape. The React wrapper's
@@ -682,6 +682,17 @@ el.setPictureCallback(async ({ bitmap }) => detect(bitmap), { fps: 5, width: 640
 | Not possible | VP8; MJPEG in a canvas. In a canvas, G.711 and G.726 sound is left out |
 
 To write the data yourself (to a disk, as MPEG-DASH), use `el.mediaCallback`.
+
+### Many channels, slow networks, phones
+
+| What | How | Default |
+| --- | --- | --- |
+| Close live video that nobody sees (another tab, scrolled away), and open it again | `el.suspendWhenHidden = true` | off |
+| The smaller stream of the camera while the player is small | `el.setAutoProfile({ small: 'MOBILE', large: 'H.264', width: 640 })` | off |
+| How far live video may be behind, in milliseconds | `el.targetLatency = 500`; more survives a worse network | as the player finds best |
+| Which decoder draws a canvas | `el.videoDecoder = 'wasm'` for the built-in one | `'auto'`: the browser's, which can use the graphics card, else the built-in one |
+
+An iPhone needs iOS 17.1 or later.
 
 ### Choosing how the picture is drawn
 

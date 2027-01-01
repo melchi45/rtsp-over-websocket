@@ -1,4 +1,5 @@
 import type { MediaCallback } from './mediaData';
+import { mediaSourceClass } from '../util/mediaSourceClass';
 import { CanvasMedia } from '../recording/canvasMedia';
 import { H264SPSParser } from '../util/H264SPSParser';
 import { H265SPSParser } from '../util/H265SPSParser';
@@ -232,6 +233,10 @@ export interface VideoPlayerLike {
   setAudioEncoderMode?(mode: string): void;
   /** REQ-PLY-153. Only `VideoTagPlayer` makes MP4 samples. */
   setMediaCallback?(callback: MediaCallback | null): void;
+  /** REQ-PLY-169. */
+  useNativeDecoder?: boolean;
+  /** REQ-PLY-170. */
+  setTargetLatency?(seconds: number | null): void;
 }
 
 export interface AudioPlayerLike {
@@ -611,6 +616,15 @@ export class MediaRouter {
     }
   }
 
+  /** REQ-PLY-169: for the next player. */
+  useNativeDecoder = true;
+  /** REQ-PLY-170, in seconds. */
+  private _targetLatency: number | null = null;
+  set targetLatency(seconds: number | null) {
+    this._targetLatency = seconds;
+    this._videoPlayer?.setTargetLatency?.(seconds);
+  }
+
   /** REQ-PLY-153. */
   set mediaCallback(callback: MediaCallback | null) {
     this._mediaCallback = callback;
@@ -954,6 +968,9 @@ export class MediaRouter {
 
     if (self.player !== null) {
       videoInfo.dropOut = self.dropOut;
+      if (self.tagMode === 'canvas' && videoInfo.frameType === 'I' && (streamData.codecType === 'H264' || streamData.codecType === 'H265')) {
+        videoInfo.codecInfo = self.spsParser!.getCodecInfo();
+      }
       if (self.tagMode === 'canvas' && self._mediaCallback !== null && !self.isBackup) {
         const profileTierLevel = streamData.codecType === 'H265' && videoInfo.frameType === 'I' ? (self.spsParser as H265SPSParser).getProfileTierLevel() : undefined;
         self.canvasMedia.onVideo(streamData, { ...videoInfo, profileTierLevel });
@@ -1679,7 +1696,7 @@ export class MediaRouter {
           break;
         }
         const hasEncoderSupport = typeof (globalThis as unknown as { VideoEncoder?: unknown }).VideoEncoder !== 'undefined';
-        const mediaSourceIsTypeSupported = (globalThis as unknown as { MediaSource?: { isTypeSupported(t: string): boolean } }).MediaSource
+        const mediaSourceIsTypeSupported = mediaSourceClass()
           ?.isTypeSupported;
         // `size` (decodeSize, a pixel count) drives the candidate list's
         // level selection -- a fixed low-level candidate here previously
@@ -1695,7 +1712,7 @@ export class MediaRouter {
       case 'H264':
       case 'H265': {
         const mimeType = `video/mp4;codecs="${this.spsParser!.getCodecInfo()}"`;
-        const mediaSourceIsTypeSupported = (globalThis as unknown as { MediaSource?: { isTypeSupported(t: string): boolean } }).MediaSource
+        const mediaSourceIsTypeSupported = mediaSourceClass()
           ?.isTypeSupported;
         if (mediaSourceIsTypeSupported?.(mimeType)) {
           // Real bug fix, found live (reported directly by the user: chose
@@ -1757,7 +1774,7 @@ export class MediaRouter {
       case 'AV1': {
         // `type="canvas"` is honoured; "video" stays subject to the checks below: without support a <video> would stay black.
         if (this.defaultVideoTagMode === 'canvas') break;
-        const mediaSourceIsTypeSupported = (globalThis as unknown as { MediaSource?: { isTypeSupported(t: string): boolean } }).MediaSource
+        const mediaSourceIsTypeSupported = mediaSourceClass()
           ?.isTypeSupported;
         const hasBridgeSupport = typeof (globalThis as unknown as { MediaStreamTrackGenerator?: unknown }).MediaStreamTrackGenerator !== 'undefined';
         const candidateCodec = defaultRealMseCodecString(codecType);
@@ -1791,6 +1808,8 @@ export class MediaRouter {
     player.setDebugConfig?.(this._debugConfig, this.tagMode === 'video' ? 'VideoTagPlayer' : 'CanvasTagPlayer');
     player.setAudioEncoderMode?.(this._audioEncoderMode);
     player.setMediaCallback?.(this._mediaCallback);
+    player.setTargetLatency?.(this._targetLatency);
+    if ('useNativeDecoder' in player) player.useNativeDecoder = this.useNativeDecoder;
 
     if (this.deviceType === 'nvr') {
       player.setDefaultDelay(1.0);

@@ -133,11 +133,14 @@ export class CanvasTagPlayer extends VideoPlayer {
     }
   }
 
+  /** REQ-PLY-169. Only live: playback and step play count on the built-in decoder's answer to each frame. */
+  useNativeDecoder = true;
+
   private createDecoderWorker(codecType: string, videoInfo: VideoInfo, playMode: string): void {
     this.decoderWorker = this.decoderWorkerFactory();
     this.decoderWorker.onmessage = (event: MessageEvent<DecoderWorkerMessage>) => this.decoderWorkerMessage(event);
 
-    this.decoderWorker.postMessage({ channelId: this.channelId, type: 'createDecoder', data: codecType });
+    this.decoderWorker.postMessage({ channelId: this.channelId, type: 'createDecoder', data: codecType, useNative: this.useNativeDecoder && playMode === 'Live' && (codecType === 'H264' || codecType === 'H265') });
 
     // reference size from getAPI_ff3.c
     const width = videoInfo.width as number;
@@ -409,6 +412,7 @@ export class CanvasTagPlayer extends VideoPlayer {
             height: videoInfo.height,
             cropWidth: videoInfo.cropWidth,
             cropHeight: videoInfo.cropHeight,
+            codecInfo: videoInfo.codecInfo,
             receiveClock: (streamData as unknown as { receiveClock?: unknown }).receiveClock,
             currentFps: this.rfps !== undefined ? this.rfps : this.getFrameRate()
           }

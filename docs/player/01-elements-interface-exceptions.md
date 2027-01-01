@@ -75,6 +75,7 @@
 | 2027-01-01 | Added `ReconnectPolicy` (REQ-PLY-157); 39 events, 36 of them in the React wrapper |
 | 2027-01-01 | Added `setAudioOutput()`/`audioOutput`, `requestPictureInPicture()`/`exitPictureInPicture()`/`pictureInPicture`, `shortcuts` (`util/shortcuts.ts`), `capture(filename, { overlay })` and `onvifFrameTimeout` (REQ-PLY-160 to 164) |
 | 2027-01-01 | Added "Recording": `startRecording()`, `startEventRecording()`, `setPictureCallback()` (REQ-PLY-165 to 168); 41 events |
+| 2027-01-01 | Added `videoDecoder`, `targetLatency`, `suspendWhenHidden`, `setAutoProfile()` (REQ-PLY-169 to 172); 43 events |
 
 ---
 
@@ -1563,7 +1564,7 @@ event-forwarding contract between `Player.tsx` and its consumers, at the user's 
   shared `RTSPOverWebSocketEventBase { channelId?, elementId? }` (the two fields `dispatch()` itself
   always adds when available).
 - `RTSPOverWebSocketEventListeners` — one optional callback per event `RTSPOverWebSocket.ts` can
-  dispatch, **36 in total**. The element dispatches 41 event names; `changefisheyedewarp`,
+  dispatch, **36 in total**. The element dispatches 43 event names; `changefisheyedewarp`,
   `earlyfiredetectionshow` and `motiondetectionshow` were added later and have no `onXxx` here, so a
   React page must use `addEventListener()` for them. The 34 ( `onError`, `onMeta`, `onResize`, `onStateChange`, `onTimestamp`,
   `onCapture`, `onStatistics`, `onBackupStateChange`, `onPlayerModeChanged`, `onInstantPlayback`,

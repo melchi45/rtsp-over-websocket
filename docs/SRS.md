@@ -9,6 +9,7 @@ test cases.*
 
 | Date | Change |
 | --- | --- |
+| 2027-01-01 | Added REQ-PLY-169 to REQ-PLY-173: the browser's decoder in a canvas, target latency, closing what is not seen, profile by size, iPhone. |
 | 2027-01-01 | Added REQ-PLY-165 to REQ-PLY-168: `mediaCallback` in a canvas, MP4 recording, pictures for an analysis, recording around events. REQ-PLY-153 changed with it. |
 | 2027-01-01 | Added REQ-PLY-160 to REQ-PLY-164: old event boxes, the speaker, Picture-in-Picture, shortcuts, capture with the overlay. |
 | 2027-01-01 | Added REQ-PLY-158 (`type` and `codec` for VP8, VP9 and AV1) and REQ-PLY-159 (key frames of VP9 and AV1 segments). |
@@ -158,7 +159,7 @@ events (`changehostname`, `changechannel`, `changeprofile`, `changeprofilenumber
 `changeusername`, `changepassword`, `changeport`, `changeprotocol`, `changetimezone`, `changebestshotfilter`,
 `changeclient`, `changefullscreen`, `changemute`, `changevolume`, `changeplayermode`, `changesunapiclient`,
 `changebestshot`, `changespeed`, `changefisheyedewarp`). It also dispatches `sunapiclient`, `generatertspurl`, `rtsp`,
-`playerstatechange`, `earlyfiredetectionshow`, `motiondetectionshow`, `reconnecting`, `reconnectfailed`, `recorded` and `recordingfull`: 41 event names in total.
+`playerstatechange`, `earlyfiredetectionshow`, `motiondetectionshow`, `reconnecting`, `reconnectfailed`, `recorded`, `recordingfull`, `suspended` and `profilechange`: 43 event names in total.
 
 - **REQ-PLY-070**: `addEventListener(type, listener)` / `removeEventListener(type, listener)` MUST support the
   standard DOM listener contract for all of the above event types.
@@ -697,6 +698,19 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `util/fullscreen.ts`. **Behavior change for hosts:** a host that answers `changefullscreen` by writing
   `fullscreen = !fullscreen` (wisenet-camera-discovery's FR-11.1, kept from its legacy page) now exits
   fullscreen right after entering it, because the setter acts; such a host must drop that echo.
+- **REQ-PLY-173** *(added 2027-01-01)*: Where there is no `MediaSource` but a `ManagedMediaSource` (iPhone, Safari 17.1), the player MUST use that, with
+  `disableRemotePlayback` and `playsInline` set on the `<video>`.
+- **REQ-PLY-172** *(added 2027-01-01)*: `setAutoProfile({ small, large, width })` MUST play the profile `small` while the element is narrower than `width`
+  (default 640) screen pixels, else `large`; 10 % around the limit change nothing. A change opens the stream again, so it waits 1 s, and is not made in
+  playback or while something records or takes pictures. `profilechange` (`profile`) tells it. `null` ends it.
+- **REQ-PLY-171** *(added 2027-01-01)*: With `suspendWhenHidden` (off by default), live video that is not seen for 5 s (another tab, scrolled away) MUST be
+  closed and opened again when it is seen. `suspended` and the event `suspended` tell it. Not while something records or takes pictures, in
+  Picture-in-Picture, or while talking. `stop()` by the page ends it.
+- **REQ-PLY-170** *(added 2027-01-01)*: `targetLatency` (100 to 10000 ms; `null` by default) MUST keep live video in a `<video>` that far behind what has
+  arrived: by playing up to 15 % faster or slower, and by a jump when it is more than 2 s too late. Without it nothing changes.
+- **REQ-PLY-169** *(added 2027-01-01)*: Live H.264 and H.265 in a `<canvas>` MUST be decoded by the browser (`VideoDecoder`), which can use the graphics
+  card. When that is not there, fails, or holds back 16 pictures, the built-in WASM decoder MUST go on from the last key frame. `videoDecoder = 'wasm'`
+  always takes that one. Playback and step play always do.
 - **REQ-PLY-168** *(added 2027-01-01)*: After `startEventRecording({ before, after, events, audio, maxBytes })` the element MUST dispatch `recorded` with
   one MP4 file for each ONVIF event (motion, fire, temperature alarm, digital input, relay, audio) or `triggerRecording()`: from `before` s (default 5)
   earlier, back to a key frame, until `after` s (default 10) after it has ended. Events that overlap share a file, named in `events`. A state that

@@ -111,6 +111,10 @@ export interface StreamPlayerInfo {
   audioEncoderMode?: string;
   /** REQ-PLY-153. Also settable while the session runs. */
   mediaCallback?: MediaCallback | null;
+  /** REQ-PLY-169. */
+  useNativeDecoder?: boolean;
+  /** REQ-PLY-170, in seconds. */
+  targetLatency?: number | null;
 }
 
 export interface StreamPlayerControlData {
@@ -184,6 +188,10 @@ export class StreamPlayer {
   }
   get audioEncoderMode(): string {
     return this.mediaRouter.getAudioEncoderMode();
+  }
+  /** REQ-PLY-170. */
+  set targetLatency(seconds: number | null) {
+    this.mediaRouter.targetLatency = seconds;
   }
   /** REQ-PLY-161. */
   setSinkId(sinkId: string): Promise<void> {
@@ -285,6 +293,8 @@ export class StreamPlayer {
     this.mediaRouter.channelId = this.channelId;
     this.mediaRouter.debug = this._debugConfig;
     this.mediaRouter.mediaCallback = configInfo.mediaCallback ?? null;
+    this.mediaRouter.useNativeDecoder = configInfo.useNativeDecoder ?? true;
+    this.mediaRouter.targetLatency = configInfo.targetLatency ?? null;
     if (typeof configInfo.audioEncoderMode !== 'undefined') {
       this.mediaRouter.setAudioEncoderMode(configInfo.audioEncoderMode);
     }

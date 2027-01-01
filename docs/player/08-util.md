@@ -23,6 +23,7 @@ subsystem's documentation — data structures, timing, and math utilities.*
 | 2026-12-31 | Removed `Fisheye3D`/`Fisheye3DMulti` and the `three` dependency (GHSA-fq6p-x6j3-cmmq): nothing in `src/player` used them |
 | 2027-01-01 | Fixed four broken links in the contents list. |
 | 2027-01-01 | Added `captureOverlay.ts` (draws HTML layers over a captured picture through an SVG `foreignObject`) and `shortcuts.ts` |
+| 2027-01-01 | Added `visibility.ts` (`VisibilityWatch`, `profileFor()`) and `mediaSourceClass.ts` |
 
 ---
 

@@ -8044,3 +8044,9 @@ latest presentation time so far, and at least 0.1 ms after the one before; B-fra
 
 The player tells its init segment when `mediaCallback` is set. With a listener there already, the element repeats the one it kept, to the new
 listener only: for the other one it would mean a new format, and a new file.
+
+## The browser's decoder in a canvas (REQ-PLY-169, 2027-01-01)
+
+Live only. Playback feeds frame by frame: `decoderWorker` answers each with a picture or `notReady`, and an asynchronous decoder cannot. The H.264 header
+is changed as for a `<video>` (REQ-PLY-152), or the decoder holds pictures back. A graphics card gives NV12, so the colors are sorted in the worker:
+drawing the `VideoFrame` itself would save that, but the capture, the picture callback and the fisheye view read the canvas as it is now.

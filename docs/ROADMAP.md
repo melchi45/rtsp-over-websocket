@@ -11,6 +11,7 @@ entry this document supersedes as the canonical list.*
 
 | Date | Change |
 | --- | --- |
+| 2027-01-01 | Stage 4 done (M-21 to M-25) |
 | 2027-01-01 | Stage 3 done (M-17 to M-20) |
 | 2027-01-01 | Stage 2 done (M-12 to M-16) |
 | 2027-01-01 | M-1 and the `type` item of stage 2 done |
@@ -98,11 +99,11 @@ M-1 belongs here.
 
 | ID | Area | Milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
-| M-21 | Player | Hardware decoding of H.264/H.265 in canvas mode | Planned | WebCodecs with the WASM decoder as fallback; only VP8/VP9/AV1 use it today. |
-| M-22 | Player | A target latency | Planned | — |
-| M-23 | Player | Save power for a player that is not visible | Planned | — |
-| M-24 | Player | Change to the smaller stream when the player is small | Planned | — |
-| M-25 | Player | iPhone | Planned | `ManagedMediaSource`. |
+| M-21 | Player | Hardware decoding of H.264/H.265 in canvas mode | Done | REQ-PLY-169. Not measured with a graphics card yet. |
+| M-22 | Player | A target latency | Done | REQ-PLY-170. `<video>` only; a canvas shows at once. |
+| M-23 | Player | Save power for a player that is not visible | Done | REQ-PLY-171. Off by default. |
+| M-24 | Player | Change to the smaller stream when the player is small | Done | REQ-PLY-172. |
+| M-25 | Player | iPhone | Done | REQ-PLY-173. Not tried on an iPhone yet. |
 
 ### Stage 5 — the demo server in daily use
 

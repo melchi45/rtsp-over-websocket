@@ -8,6 +8,7 @@ import { shortcutFor, type ShortcutAction } from '../util/shortcuts';
 import { saveAs } from 'file-saver';
 import { Recorder, type RecordedFile, type RecordingOptions } from '../recording/recorder';
 import { EventRecorder, type EventRecordingOptions, type RecordingEvent } from '../recording/eventRecorder';
+import { profileFor, VisibilityWatch } from '../util/visibility';
 import { PictureFeed, type PictureCallback, type PictureOptions } from '../recording/pictureFeed';
 import type { MediaData } from '../mediaSession/mediaData';
 import { DEFAULT_RECONNECT_MAX_DELAY_MS, ReconnectPolicy } from './ReconnectPolicy';
@@ -1372,6 +1373,9 @@ export class RTSPOverWebSocket extends HTMLElement {
    */
   disconnectedCallback(): void {
     this.setPictureCallback(null);
+    this.setAutoProfile(null);
+    this.visibilityWatch?.stop();
+    this.visibilityWatch = null;
     try {
       this.fisheyeDewarpView?.destroy();
       this.fisheyeDewarpView = null;
@@ -3445,6 +3449,93 @@ export class RTSPOverWebSocket extends HTMLElement {
   }
   private noteEvents<T extends { active: boolean }>(kind: RecordingEvent, events: T[], keyOf: (event: T) => string | null): void {
     if (this.eventRecorder !== null) events.forEach((event) => this.eventRecorder!.note(kind, keyOf(event), event.active));
+  }
+
+  /** REQ-PLY-169: `'auto'` (default): the browser's decoder for live H.264 and H.265 in a canvas, and the built-in one when that fails.
+   *  `'wasm'`: always the built-in one. From the next `play()` on. */
+  get videoDecoder(): 'auto' | 'wasm' {
+    return this.info.useNativeDecoder === false ? 'wasm' : 'auto';
+  }
+  set videoDecoder(v: 'auto' | 'wasm') {
+    if (v !== 'auto' && v !== 'wasm') throw new RangeError("videoDecoder must be 'auto' or 'wasm'");
+    this.info.useNativeDecoder = v === 'auto';
+  }
+
+  /** REQ-PLY-170: how far live video may be behind what has arrived, in milliseconds (100 to 10000); `null` (default): as the player finds best.
+   *  Less is more direct, more survives a worse network. For the `<video>` renderer; a canvas always shows at once. */
+  get targetLatency(): number | null {
+    return typeof this.info.targetLatency === 'number' ? this.info.targetLatency * 1000 : null;
+  }
+  set targetLatency(v: number | null) {
+    if (v !== null && !(v >= 100 && v <= 10000)) throw new RangeError('targetLatency must be null or 100 to 10000');
+    this.info.targetLatency = v === null ? null : v / 1000;
+    if (this.player !== null && this.player !== undefined) this.player.targetLatency = this.info.targetLatency;
+  }
+
+  private visibilityWatch: VisibilityWatch | null = null;
+  private _suspended = false;
+  /** REQ-PLY-171: whether the stream is closed because nobody sees it. */
+  get suspended(): boolean {
+    return this._suspended;
+  }
+  /** REQ-PLY-171: closes live video that is not seen for 5 s (another tab, scrolled away) and opens it again when it is; off by default.
+   *  Not while something records or takes pictures. A `suspended` event (`suspended`) tells each change. */
+  get suspendWhenHidden(): boolean {
+    return this.visibilityWatch !== null;
+  }
+  set suspendWhenHidden(v: boolean) {
+    if (v === this.suspendWhenHidden) return;
+    this.visibilityWatch?.stop();
+    this.visibilityWatch = v ? new VisibilityWatch(this, (isVisible) => (isVisible ? this.unsuspend() : this.suspend())) : null;
+    if (!v) this.unsuspend();
+  }
+  private get isMediaWanted(): boolean {
+    return this.mediaListeners.size > 0 || this.pictureFeed !== null;
+  }
+  /** false: try again later. */
+  private suspend(): boolean {
+    if (this._suspended) return true;
+    const isLive = this.playType === RTSPOverWebSocketPlayType.LIVE;
+    if (!isLive || this._readyState !== RTSPOverWebSocketPlayState.PLAYING || this.isMediaWanted || this.pictureInPicture || this.isTalking) return false;
+    this.stop();
+    this._suspended = true;
+    this.dispatch('suspended', { suspended: true });
+    return true;
+  }
+  private unsuspend(): boolean {
+    if (!this._suspended) return true;
+    this._suspended = false;
+    this.dispatch('suspended', { suspended: false });
+    this.play();
+    return true;
+  }
+
+  private autoProfile: { watch: ResizeObserver; timer: ReturnType<typeof setTimeout> | null } | null = null;
+  /** REQ-PLY-172: plays the profile `small` while the element is narrower than `width` (default 640) screen pixels, else `large`. `null` ends it.
+   *  The stream is opened again for a change, so it waits a second, and is not made while something records. */
+  setAutoProfile(profiles: { small: string; large: string; width?: number } | null): void {
+    this.autoProfile?.watch.disconnect();
+    if (this.autoProfile?.timer) clearTimeout(this.autoProfile.timer);
+    this.autoProfile = null;
+    if (profiles === null) return;
+    const check = (): void => {
+      if (this.autoProfile === null) return;
+      if (this.autoProfile.timer !== null) clearTimeout(this.autoProfile.timer);
+      this.autoProfile.timer = setTimeout(() => {
+        if (this.autoProfile === null) return;
+        this.autoProfile.timer = null;
+        const wanted = profileFor(this.clientWidth * (window.devicePixelRatio || 1), this._profile, profiles);
+        if (wanted === null) return;
+        if (this.playType === RTSPOverWebSocketPlayType.PLAYBACK || this.isMediaWanted) return check();
+        const wasPlaying = this._readyState === RTSPOverWebSocketPlayState.PLAYING;
+        if (wasPlaying) this.stop();
+        this.profile = wanted;
+        this.dispatch('profilechange', { profile: wanted });
+        if (wasPlaying) this.play();
+      }, 1000);
+    };
+    this.autoProfile = { watch: new ResizeObserver(check), timer: null };
+    this.autoProfile.watch.observe(this);
   }
 
   private pictureFeed: PictureFeed | null = null;
@@ -6715,6 +6806,7 @@ export class RTSPOverWebSocket extends HTMLElement {
   // ================= playback control methods =================
 
   play(): void {
+    this._suspended = false;
     this.cancelReconnect();
     this.reconnectPolicy.reset();
     this.startPlay();
@@ -7679,6 +7771,7 @@ export class RTSPOverWebSocket extends HTMLElement {
   }
 
   stop(): void {
+    this._suspended = false;
     this.cancelReconnect();
     if (this.onvifFrameTimer !== null) clearTimeout(this.onvifFrameTimer);
     this.onvifFrameTimer = null;
@@ -8648,6 +8741,7 @@ export class RTSPOverWebSocket extends HTMLElement {
     this._filename = null;
   }
 
+  private isTalking = false;
   talk(flag: boolean): void {
     if (this.player === undefined || this.player === null) {
       throw new RTSPOverWebSocketError({
@@ -8662,6 +8756,7 @@ export class RTSPOverWebSocket extends HTMLElement {
     (this.info.device as unknown as { channel: number }).channel = this.channel;
     this.info.media.audioOutStatus = flag;
 
+    this.isTalking = flag;
     this.info.media.requestInfo.cmd = 'audioOut';
     this.info.media.requestInfo.data = flag === true ? 'on' : 'off';
 
