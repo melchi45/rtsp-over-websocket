@@ -15,6 +15,7 @@ permissions:
 env:
   MEDIAMTX_VERSION: v1.19.3
   MEDIAMTX_SHA256: a7ba21268fccda3ebc43fdad76b87fddb85ce77e725b5cb637bca724b5394fbe
+  MEDIAMTX_WINDOWS_SHA256: 5d82148d1032a6a190d9909a2997d9989457aaadf49af87dd02cd4512d31bebe
 
 jobs:
   test:
@@ -34,6 +35,8 @@ jobs:
 
       - run: npm run test:server
 
+      - run: npm run test:scripts
+
       - run: npm run build:player && npm run build:server
 
       - name: Install ffmpeg and MediaMTX
@@ -49,3 +52,81 @@ jobs:
           MEDIAMTX_BIN: ${{ runner.temp }}/mediamtx/mediamtx
           MEDIAMTX_CONFIG: ${{ runner.temp }}/mediamtx/mediamtx.yml
         run: npm run test:e2e
+
+  # The start scripts and the demo server on Windows, started and stopped as in
+  # README.md. Not before publishing: the published package has no server.
+  windows:
+    if: github.event_name == 'pull_request' || github.workflow == 'Test'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - run: npm install
+
+      - run: npm run test:scripts
+
+      - run: npm run test:server
+
+      - run: npm run build:player
+
+      - name: Install ffmpeg and MediaMTX
+        run: |
+          choco install ffmpeg -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $zip = "$env:RUNNER_TEMP\mediamtx.zip"
+          Invoke-WebRequest "https://github.com/bluenviron/mediamtx/releases/download/$env:MEDIAMTX_VERSION/mediamtx_$($env:MEDIAMTX_VERSION)_windows_amd64.zip" -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne $env:MEDIAMTX_WINDOWS_SHA256) { throw 'wrong checksum' }
+          Expand-Archive $zip "$env:RUNNER_TEMP\mediamtx"
+          "$env:RUNNER_TEMP\mediamtx" >> $env:GITHUB_PATH
+
+      - name: Start, use and stop the server
+        run: |
+          $server = Start-Process cmd -ArgumentList '/c npm run start:server:http > server.log 2>&1' -PassThru
+          node scripts/smoke.mjs
+          $failed = $LASTEXITCODE
+          npm run stop:server
+          Start-Sleep 3
+          Get-Content server.log | Select-Object -Last 60
+          if ($failed -ne 0) { exit 1 }
+          if (Get-Process ffmpeg, mediamtx, yt-dlp -ErrorAction SilentlyContinue) { Get-Process ffmpeg, mediamtx, yt-dlp -ErrorAction SilentlyContinue; throw 'a program is left' }
+          if (Get-NetTCPConnection -LocalPort 4000 -State Listen -ErrorAction SilentlyContinue) { throw 'the port is still used' }
+          if (-not (Test-Path "$HOME\.local\bin\yt-dlp.exe")) { throw 'yt-dlp was not installed' }
+          exit 0
+
+  docker:
+    if: github.event_name == 'pull_request' || github.workflow == 'Test'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - run: npm install
+
+      - run: docker build -t rtsp-over-websocket .
+
+      - name: Start, use and stop the container
+        env:
+          RTSP_WS_API_KEY: a-key-for-this-test
+        run: |
+          set -euo pipefail
+          mkdir media
+          docker run -d --name demo -p 127.0.0.1:4000:4000 -e RTSP_WS_API_KEY -e RTSP_WS_MEDIA_DIR=/media -v "$PWD/media:/media:ro" rtsp-over-websocket
+          node scripts/smoke.mjs || { docker logs demo | tail -60; exit 1; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4000/api/sessions)" = 401
+          test "$(docker exec demo id -u)" != 0
+          docker exec demo sh -c 'ls -a /app; test ! -e /app/.env; test ! -e /app/certs'
+          docker logs demo | tail -30
+          timeout 8 docker stop -t 20 demo
+          docker image ls rtsp-over-websocket

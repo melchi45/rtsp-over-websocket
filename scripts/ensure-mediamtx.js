@@ -11,11 +11,13 @@
 // (and only) the instance this script itself started.
 'use strict';
 
-const { execFileSync, spawn } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const net = require('net');
 const os = require('os');
 const path = require('path');
+
+const { which, sleep } = require('./platform');
 
 require('./loadEnv').loadEnv();
 
@@ -42,22 +44,22 @@ function checkReachable() {
 
 function resolveBinary() {
   if (process.env.MEDIAMTX_BIN) return process.env.MEDIAMTX_BIN;
-  try {
-    const onPath = execFileSync('which', ['mediamtx'], { encoding: 'utf8' }).trim();
-    if (onPath) return onPath;
-  } catch {
-    // not on PATH — fall through to the well-known install location
-  }
+  const onPath = which('mediamtx');
+  if (onPath) return onPath;
   return fs.existsSync('/opt/mediamtx/mediamtx') ? '/opt/mediamtx/mediamtx' : null;
 }
 
-function resolveConfig() {
+/** mediamtx only looks for its mediamtx.yml in the current folder. Without one it refuses every stream
+ * ("400 Bad Request"), so the one that comes with the program is used. */
+function resolveConfig(bin) {
   if (process.env.MEDIAMTX_CONFIG) return process.env.MEDIAMTX_CONFIG;
-  return fs.existsSync(DEFAULT_CONFIG) ? DEFAULT_CONFIG : null;
-}
-
-function sleep(ms) {
-  execFileSync('sleep', [String(ms / 1000)]);
+  const beside = [path.dirname(bin)];
+  try {
+    beside.push(path.dirname(fs.realpathSync(bin))); // bin may be a link
+  } catch {
+    // starting it reports the error
+  }
+  return [...beside.map((dir) => path.join(dir, 'mediamtx.yml')), DEFAULT_CONFIG].find((file) => fs.existsSync(file)) || null;
 }
 
 async function main() {
@@ -76,13 +78,18 @@ async function main() {
     return;
   }
 
-  const config = resolveConfig();
+  const config = resolveConfig(bin);
+  if (!config) console.warn('[ensure-mediamtx] WARNING: no mediamtx.yml found — MediaMTX will refuse every session. Put it beside the program, or set MEDIAMTX_CONFIG.');
   const args = config ? [config] : [];
   console.log(`[ensure-mediamtx] starting '${bin}${config ? ` ${config}` : ''}' (nothing was reachable at ${HOST}:${PORT}) ...`);
 
   const log = fs.openSync(LOG_FILE, 'a');
-  const child = spawn(bin, args, { stdio: ['ignore', log, log], detached: true });
+  const child = spawn(bin, args, { stdio: ['ignore', log, log], detached: true, windowsHide: true });
+  let spawnError = null;
+  child.once('error', (error) => (spawnError = error));
   child.unref();
+  await sleep(0);
+  if (spawnError || !child.pid) throw new Error(`could not start '${bin}': ${spawnError ? spawnError.message : 'no process'}`);
   fs.writeFileSync(PID_FILE, String(child.pid));
 
   const deadline = Date.now() + START_TIMEOUT_MS;
@@ -91,7 +98,7 @@ async function main() {
       console.log(`[ensure-mediamtx] started pid ${child.pid}, reachable at ${HOST}:${PORT} (log: ${LOG_FILE})`);
       return;
     }
-    sleep(POLL_INTERVAL_MS);
+    await sleep(POLL_INTERVAL_MS);
   }
 
   console.warn(

@@ -508,6 +508,11 @@
                   >Server Port (shared by http/https, ws/wss)
                   <input id="srv-port" value="4000" />
                 </label>
+                <label
+                  >Access key
+                  <input id="srv-key" type="password" autocomplete="off" />
+                  <span class="field-note">(only if the server asks for one: RTSP_WS_API_KEY)</span>
+                </label>
                 <div class="actions">
                   <button id="btn-load-capabilities" type="button">Refresh codec support</button>
                 </div>
@@ -524,6 +529,7 @@
                 <div class="actions">
                   <button id="btn-probe" type="button">Check max resolution (Probe)</button>
                   <button id="btn-test-pattern" type="button">Use test pattern</button>
+                  <select id="yt-source" aria-label="Files and cameras of the server" hidden></select>
                   <span id="probe-spinner" class="spinner" hidden aria-hidden="true"></span>
                 </div>
               </div>
@@ -557,6 +563,11 @@
                       ><input id="yt-bframes" type="checkbox" checked />
                       B-frames
                       <span class="field-note">(H.264/H.265 only — off forces an IPPP-only, camera-like stream)</span>
+                    </label>
+                    <label class="checkbox-field"
+                      ><input id="yt-repeat" type="checkbox" />
+                      Repeat
+                      <span class="field-note">(start again at the end; viewers of a YouTube video connect again)</span>
                     </label>
                   </div>
                 </div>
@@ -2165,7 +2176,26 @@
           return scheme + srvHost.value + ':' + srvPort.value + '/StreamingServer';
         }
 
+        // Kept for this tab only, like the session passwords below.
+        var srvKey = document.getElementById('srv-key');
+        try {
+          srvKey.value = sessionStorage.getItem('rtsp-ws-api-key') || '';
+        } catch (e) {
+          /* no storage */
+        }
+        srvKey.addEventListener('change', function () {
+          try {
+            sessionStorage.setItem('rtsp-ws-api-key', srvKey.value.trim());
+          } catch (e) {
+            /* no storage */
+          }
+          document.getElementById('btn-load-capabilities').click();
+        });
+
         function apiFetch(path, options) {
+          options = Object.assign({}, options);
+          var key = srvKey.value.trim();
+          if (key) options.headers = Object.assign({}, options.headers, { Authorization: 'Bearer ' + key });
           return fetch(apiBase() + path, options).then(function (res) {
             return res.text().then(function (text) {
               var body = null;
@@ -2437,6 +2467,32 @@
           btnProbe.click();
         });
 
+        // Files and cameras the server offers (RTSP_WS_MEDIA_DIR, RTSP_WS_CAMERAS).
+        var sourceSelect = document.getElementById('yt-source');
+        function loadSources() {
+          apiFetch('/api/sources')
+            .then(function (sources) {
+              var own = sources.filter(function (entry) {
+                return entry.kind !== 'test';
+              });
+              sourceSelect.replaceChildren(new Option('Files and cameras…', ''));
+              own.forEach(function (entry) {
+                sourceSelect.add(new Option(entry.source, entry.source));
+              });
+              sourceSelect.hidden = own.length === 0;
+            })
+            .catch(function () {
+              sourceSelect.hidden = true; // an older server, or the key is missing
+            });
+        }
+        sourceSelect.addEventListener('change', function () {
+          if (!sourceSelect.value) return;
+          ytUrlInput.value = sourceSelect.value;
+          btnProbe.click();
+        });
+        document.getElementById('btn-load-capabilities').addEventListener('click', loadSources);
+        loadSources();
+
         // ---- session lifecycle ----
         var btnStartSession = document.getElementById('btn-start-session');
         var startSessionSpinnerEl = document.getElementById('start-session-spinner');
@@ -2524,6 +2580,7 @@
           videoCodecSelect.value = s.request.videoCodec;
           updateBFramesAvailability();
           bFramesCheckbox.checked = s.request.bFrames !== false;
+          document.getElementById('yt-repeat').checked = s.request.repeat === true;
           audioCodecSelect.value = s.request.audioCodec;
           updateAudioBitrateOptions();
           audioBitrateSelect.value = String(s.request.audioBitrateKbps);
@@ -2675,6 +2732,7 @@
             username: ytAuthToggle.checked ? document.getElementById('yt-username').value : '',
             password: ytAuthToggle.checked ? document.getElementById('yt-password').value : '',
             bFrames: bFramesCheckbox.checked,
+            repeat: document.getElementById('yt-repeat').checked,
             digestAlgorithm: ytAuthToggle.checked && ytSha256AuthCheckbox.checked ? 'SHA-256' : 'MD5'
           };
           // Entered as 1-based, same as the Player tab's Channel field, and

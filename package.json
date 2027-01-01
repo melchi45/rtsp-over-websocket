@@ -80,11 +80,12 @@
     "scripts": {
         "build:player": "cd src/player && tsc -b && vite build && vite build --config vite.react.config.ts && vite build --config vite.react-lib.config.ts && cd ../.. && npm run build:demo",
         "build:player:dev": "cd src/player && tsc -b && vite build --mode development && vite build --mode development --config vite.react.config.ts && vite build --mode development --config vite.react-lib.config.ts && cd ../.. && npm run build:demo",
-        "build:demo": "mkdir -p dist && cp src/index.html dist/index.html",
+        "build:demo": "node scripts/copy-demo.js",
         "build:server": "cd src/server && tsc -b",
         "test:player": "cd src/player && vitest run",
         "test:player:watch": "cd src/player && vitest",
         "test:server": "vitest run --root src/server",
+        "test:scripts": "node --test scripts/platform.test.js",
         "test:e2e": "node scripts/e2e.mjs",
         "start:player": "node scripts/serve-dist.js",
         "start:server": "node scripts/stop-server.js && node scripts/ensure-mediamtx.js && node scripts/ensure-yt-dlp.js && node scripts/ensure-bgutil-pot-provider.js && npm run build:server && node dist/server/index.js",

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import * as sessionStore from '../services/sessionStore';
 import { getAudioEncoder, getVideoEncoder } from '../services/codecCapabilities';
-import { probeYoutubeVideo } from '../services/youtubeProbe';
+import { isKnownSource, probeSource } from '../services/sources';
 import { startTranscode, stopTranscode, isRunning } from '../services/transcodeSession';
 import { RESOLUTION_LADDER, TEST_PATTERN_URL } from '../types';
 import type { AudioCodec, CreateSessionRequest, VideoCodec } from '../types';
@@ -13,8 +13,8 @@ export function validateCreateRequest(body: unknown): { value: CreateSessionRequ
   if (typeof body !== 'object' || body === null) return { error: 'request body must be a JSON object' };
   const b = body as Record<string, unknown>;
 
-  if (typeof b.youtubeUrl !== 'string' || !(b.youtubeUrl === TEST_PATTERN_URL || /^https?:\/\//.test(b.youtubeUrl))) {
-    return { error: `"youtubeUrl" must be an http(s) URL string or "${TEST_PATTERN_URL}"` };
+  if (typeof b.youtubeUrl !== 'string' || !(/^https?:\/\//.test(b.youtubeUrl) || isKnownSource(b.youtubeUrl))) {
+    return { error: `"youtubeUrl" must be an http(s) URL string, "${TEST_PATTERN_URL}", or a source from GET /api/sources` };
   }
   if (typeof b.resolutionHeight !== 'number' || !RESOLUTION_LADDER.some((r) => r.height === b.resolutionHeight)) {
     return { error: `"resolutionHeight" must be one of ${RESOLUTION_LADDER.map((r) => r.height).join(', ')}` };
@@ -65,6 +65,8 @@ export function validateCreateRequest(body: unknown): { value: CreateSessionRequ
     digestAlgorithm = b.digestAlgorithm;
   }
 
+  if (b.repeat !== undefined && b.repeat !== null && typeof b.repeat !== 'boolean') return { error: '"repeat" must be a boolean' };
+
   return {
     value: {
       youtubeUrl: b.youtubeUrl,
@@ -75,7 +77,8 @@ export function validateCreateRequest(body: unknown): { value: CreateSessionRequ
       username: b.username,
       password: b.password,
       bFrames,
-      digestAlgorithm
+      digestAlgorithm,
+      repeat: b.repeat === true
     },
     channel
   };
@@ -92,9 +95,8 @@ export function buildSessionRouter(): Router {
     }
     const { value: request, channel } = validated;
 
-    // Sessions never get garbage-collected from the store on their own (only
-    // an explicit DELETE removes one) — a session whose ffmpeg naturally
-    // finished/crashed sits there forever at 'stopped'/'failed'. Only
+    // A session whose ffmpeg naturally finished/crashed stays in the store at
+    // 'stopped'/'failed' (until SESSION_KEEP_MINUTES are over). Only
     // 'starting'/'live' sessions are actually occupying the channel; a
     // terminal one shouldn't block reusing its channel for a new session —
     // but it must be removed here (not just ignored), or findByChannel()
@@ -121,7 +123,7 @@ export function buildSessionRouter(): Router {
 
     let probe;
     try {
-      probe = await probeYoutubeVideo(request.youtubeUrl);
+      probe = await probeSource(request.youtubeUrl);
     } catch (error) {
       res.status(502).json({ error: error instanceof Error ? error.message : String(error) });
       return;

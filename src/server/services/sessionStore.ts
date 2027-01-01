@@ -57,7 +57,19 @@ export function updateStatus(id: string, status: Session['status'], error?: stri
   const session = sessions.get(id);
   if (!session) return;
   session.status = status;
+  session.finishedAt = status === 'stopped' || status === 'failed' ? new Date().toISOString() : undefined;
   if (error !== undefined) session.error = error;
+}
+
+/** Forgets sessions that finished longer than `keepMs` ago. */
+export function removeFinished(keepMs: number, now = Date.now()): number {
+  let removed = 0;
+  for (const session of sessions.values()) {
+    if (session.finishedAt === undefined || now - Date.parse(session.finishedAt) < keepMs) continue;
+    sessions.delete(session.id);
+    removed++;
+  }
+  return removed;
 }
 
 export function deleteSession(id: string): boolean {

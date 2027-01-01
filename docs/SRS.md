@@ -53,6 +53,7 @@ test cases.*
 | 2026-09-15 | Added REQ-PLY-130/REQ-PLY-131, requested directly by the user: the flat "ONVIF Event" toggle is now always folded into the "Onvif Event" submenu-trigger group as a renamed "Object Detection" row (REQ-PLY-130, for every channel, superseding REQ-PLY-121's own capability gating between the two shapes), and a new, uncapability-gated "Motion Detection" row (REQ-PLY-131) draws "Motion Detection N" labels at the bottom of the video plus a blinking border around it, driven by two real ONVIF Event shapes (`tns1:VideoAnalytics/tnssamsung:MotionDetection`'s `Motion` SimpleItem and `tns1:VideoSource/MotionAlarm`'s `State` SimpleItem, both accepted as equivalent triggers per explicit user answer). See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
 | 2026-09-15 | Added REQ-PLY-132 — real bug fix, found via code review right after REQ-PLY-130 shipped: an `earlyFireDetection` capability transition from `false` to `true` left the "Object Detection" row's own `onvifOverlaySwitch`/`visible` flag stale at `true`, so with "Smoke"/"Fire" both still Off, `OnvifOverlay.render()`'s object filter fell through to its unfiltered branch and kept drawing every detected object despite the group's switches all reading Off. The `earlyFireDetection` setter now also resets `onvifOverlaySwitch`/`visible` to Off on this transition. See `docs/player/10-onvif-metadata-overlay.md` and `MEMORY.md`. |
 | 2027-01-01 | Checked §3, §4.2–§4.8, §5 and §7 against the code: `type` is not an observed attribute, full list of attributes and 37 events, VP8/VP9/AV1/Opus, `bFrames`, no `jsdom` contract test file. |
+| 2027-01-02 | Stage 5: REQ-SRV-018, 019, 021, 022, 037, 048, 065, 066 |
 
 ---
 
@@ -834,12 +835,23 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
 - **REQ-SRV-017** *(added 2027-01-01)*: `youtubeUrl` MAY be `test:pattern` instead of an address, here and in `/api/youtube/probe`: `ffmpeg`
   then makes the picture (`testsrc2`, 30 fps) and a 440 Hz tone itself. `yt-dlp` MUST NOT be started, no internet is needed, and the session
   runs until it is deleted.
+- **REQ-SRV-018** *(added 2027-01-02)*: `youtubeUrl` MAY be `file:<path>` or `camera:<name>`, here and in `/api/youtube/probe`, if it is in
+  `GET /api/sources`; else `400`. A file MUST be inside `RTSP_WS_MEDIA_DIR` after links are followed. Sound is optional. No answer and no log
+  line may hold the user name or password of a camera.
+- **REQ-SRV-019** *(added 2027-01-02)*: With `repeat: true` a source that ends normally MUST start again: a file inside the same stream, a
+  YouTube video as a new stream on the same channel (viewers are disconnected), unless it ended within 2 s.
 
 ### 5.3 REST API — `/api/capabilities`
 
 - **REQ-SRV-020**: `GET /api/capabilities` MUST return the fixed resolution ladder plus, for every known video and
   audio codec, whether the installed `ffmpeg` build has a usable encoder (`available`, `ffmpegEncoder`, and a
   `reason` when unavailable). Results MUST be cached after first detection (not re-probed per request).
+
+- **REQ-SRV-021** *(added 2027-01-02)*: `GET /api/sources` MUST list the test pattern, the cameras of `RTSP_WS_CAMERAS` and the videos below
+  `RTSP_WS_MEDIA_DIR` (4 folders deep, at most 500) by name, without addresses. Without `RTSP_WS_API_KEY` it MUST list the test pattern only, and
+  files and cameras MUST be refused.
+- **REQ-SRV-022** *(added 2027-01-02)*: With `RTSP_WS_API_KEY` set, every request under `/api` without `Authorization: Bearer <key>` MUST
+  get `401`. The demo page, `/health` and `/StreamingServer` are not affected.
 
 ### 5.4 Transcode session lifecycle
 
@@ -863,6 +875,8 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `127.0.0.1:4416`, `scripts/ensure-bgutil-pot-provider.js`) are available at the start of that session; if either
   is missing, `yt-dlp` MUST be invoked without a `player_client` override. Forcing `mweb` without both available
   MUST NOT be done — confirmed to make sessions fail that the unforced default handles.
+- **REQ-SRV-037** *(added 2027-01-02)*: A session MUST be removed `RTSP_WS_SESSION_KEEP_MINUTES` (default 60; 0: never) after it became
+  `stopped` or `failed`. A session that is deleted while it starts MUST NOT leave a process behind.
 
 ### 5.5 RTSP-over-WebSocket bridge (`/StreamingServer`)
 
@@ -893,6 +907,9 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
 - **REQ-SRV-047**: If the backend byte stream does not resolve into a complete RTSP response within
   `MAX_PENDING_RTSP_TEXT_BYTES` (1MB), the bridge MUST disable keyframe gating and relay the raw buffered bytes
   rather than buffering unboundedly.
+- **REQ-SRV-048** *(added 2027-01-02)*: When more than `RTSP_WS_VIEWER_BUFFER_MB` (default 8) wait for a viewer, the bridge MUST leave out RTP
+  and RTCP packets until half of it is sent; H.264 and H.265 then go on with a key frame (§5.6). A viewer whose waiting data does not become
+  less for 30 s MUST be disconnected. RTSP answers are never left out.
 
 ### 5.6 Keyframe gating
 
@@ -920,6 +937,10 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   separate port for the WebSocket bridge.
 - **REQ-SRV-064** *(added 2027-01-01)*: With `RTSP_WS_HOST` set, the server MUST listen on that address only (`127.0.0.1`: this computer only).
   Without it, it listens on every network interface, as before.
+- **REQ-SRV-065** *(added 2027-01-02)*: `start:server*` and `stop:server` MUST work on Linux, macOS and Windows. On Windows, processes are ended
+  by force with everything they started, and only `node.exe` is ended on the server's ports.
+- **REQ-SRV-066** *(added 2027-01-02)*: The `Dockerfile` MUST give a server that runs without other installations, not as root, and the image
+  MUST NOT contain `.env`, `.npmrc`, keys or certificates.
 
 ## 6. Data model
 
@@ -934,6 +955,7 @@ Session {
   probe: { title, durationSec, maxHeight }
   mediaMtxPath: string       // == id
   createdAt: string (ISO-8601)
+  finishedAt?: string        // when it became stopped or failed
   error?: string
 }
 PublicSession = Omit<Session, 'request'> & { request: Omit<CreateSessionRequest, 'password'> }
