@@ -15,6 +15,7 @@ existing RTSP-over-WebSocket source, and the demo server's YouTube → RTSP → 
 | 2026-08-26 | Note `deno`/`bgutil-ytdlp-pot-provider` as external dependencies (`e9a7e70`) |
 | 2026-09-01 | Add "Player build & browser debugging" section (sourcemaps + `build:player:dev`) |
 | 2027-01-01 | Checked against the code and rewritten in plain language. Corrected: folder list (`custom/` is `elements/`; added `react/`, `components/`, `types/`; no `test-support/`), sourcemaps are development-only, the first request is `OPTIONS`, VP8/VP9/AV1/OPUS sessions, `RtpClient` in the layer diagram, the test count. Added overview, class and call-stack diagrams, each with an explanation. |
+| 2027-01-01 | Testing strategy: end-to-end test and server tests |
 
 ---
 
@@ -375,13 +376,15 @@ password check.
 
 ## Testing strategy
 
-- **Player, automated:** 29 test files run with `npm run test:player` (vitest). They cover the header parsers, digest
+- **Player, automated:** test files that run with `npm run test:player` (vitest). They cover the header parsers, digest
   authentication, debug log, ONVIF parsing and overlay, fisheye dewarping, the MP4 writer, parts of `VideoTagPlayer`
   and some behavior of the element under `jsdom`. One of them (`SunapiManager.live.test.ts`) needs a real camera and
   is skipped by default.
 - **Player, in the browser:** the demo page's Test tab (`src/index.html`) runs 37 contract checks against the built
   file.
-- **Server:** no automated tests. [test-script.md](test-script.md) has manual steps.
+- **Player and server together:** `npm run test:e2e` plays a generated test pattern in Chrome and takes the server away and
+  back. GitHub runs it, with the other suites, for every pull request and before anything is published.
+- **Server:** `npm run test:server` covers the test pattern source only. [test-script.md](test-script.md) has manual steps.
 
 The player was ported from an older code base, and its comments often mention "parity" with that legacy source. The
 parity tests and the `legacy-player` submodule they need are not part of this repository today.

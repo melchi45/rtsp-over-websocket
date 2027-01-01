@@ -9,6 +9,7 @@ test cases.*
 
 | Date | Change |
 | --- | --- |
+| 2027-01-01 | Added REQ-PLY-157 (connecting again after a lost stream), REQ-SRV-017 (test pattern source) and REQ-SRV-064 (`RTSP_WS_HOST`). |
 | 2026-12-31 | Added REQ-PLY-156: a `statistics` event with the received data. |
 | 2026-12-31 | Added REQ-PLY-155: the decode clock of Live video keeps to its presentation clock. |
 | 2026-12-31 | Added REQ-PLY-154: an MJPEG stream gives a key frame when `mediaCallback` is set. |
@@ -154,7 +155,7 @@ events (`changehostname`, `changechannel`, `changeprofile`, `changeprofilenumber
 `changeusername`, `changepassword`, `changeport`, `changeprotocol`, `changetimezone`, `changebestshotfilter`,
 `changeclient`, `changefullscreen`, `changemute`, `changevolume`, `changeplayermode`, `changesunapiclient`,
 `changebestshot`, `changespeed`, `changefisheyedewarp`). It also dispatches `sunapiclient`, `generatertspurl`, `rtsp`,
-`playerstatechange`, `earlyfiredetectionshow` and `motiondetectionshow`: 37 event names in total.
+`playerstatechange`, `earlyfiredetectionshow`, `motiondetectionshow`, `reconnecting` and `reconnectfailed`: 39 event names in total.
 
 - **REQ-PLY-070**: `addEventListener(type, listener)` / `removeEventListener(type, listener)` MUST support the
   standard DOM listener contract for all of the above event types.
@@ -693,6 +694,13 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `util/fullscreen.ts`. **Behavior change for hosts:** a host that answers `changefullscreen` by writing
   `fullscreen = !fullscreen` (wisenet-camera-discovery's FR-11.1, kept from its legacy page) now exits
   fullscreen right after entering it, because the setter acts; such a host must drop that echo.
+- **REQ-PLY-157** *(added 2027-01-01)*: After a lost stream (Live and Playback; the error codes of §4.5 that always did this) the element
+  MUST connect again by itself: the first time at once, then after 1, 2, 4, 8 ... s, at most `reconnectMaxDelay` (default 10000 ms) each. A
+  stream that played for 10 s starts the count again. `reconnectMaxAttempts` (default 0: no limit) ends it. Both are also attributes
+  (`reconnectmaxdelay`, `reconnectmaxattempts`); anything but a whole number from 0 MUST be refused with `0x0414`. Before each attempt the
+  element MUST dispatch `reconnecting` (`error`, `attempt`, `maxAttempts`, `delay`), and at the end `reconnectfailed` (`error`, `attempts`)
+  followed by `statechange`. `stop()`, `play()` and a discarded `player` MUST end a waiting attempt. The `error` event of each lost
+  connection stays as it was. A first connection that fails is still not repeated.
 - **REQ-PLY-156** *(added 2026-12-31)*: Once a second while its connection is open, the element MUST dispatch `statistics` with
   `detail.statistics = { type: 'recv', bits, totalBits }`: what the WebSocket received in the last second and since it was opened, with video,
   audio, metadata and RTSP. The decoded bytes of `type: 'fps'` have the video only and exist only with a `<video>`. A listener that knows
@@ -774,6 +782,9 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   /api/sessions/:id` MUST return `404` for an unknown id, else the session (password omitted).
 - **REQ-SRV-016**: `DELETE /api/sessions/:id` MUST return `404` for an unknown id; otherwise it MUST stop the
   session's transcode processes, remove the session, and return `204`.
+- **REQ-SRV-017** *(added 2027-01-01)*: `youtubeUrl` MAY be `test:pattern` instead of an address, here and in `/api/youtube/probe`: `ffmpeg`
+  then makes the picture (`testsrc2`, 30 fps) and a 440 Hz tone itself. `yt-dlp` MUST NOT be started, no internet is needed, and the session
+  runs until it is deleted.
 
 ### 5.3 REST API — `/api/capabilities`
 
@@ -858,6 +869,8 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `ffmpeg`-publish step instead.
 - **REQ-SRV-063**: `ws://`/`http://` MUST share `HTTP_PORT`; `wss://`/`https://` MUST share `HTTPS_PORT` — no
   separate port for the WebSocket bridge.
+- **REQ-SRV-064** *(added 2027-01-01)*: With `RTSP_WS_HOST` set, the server MUST listen on that address only (`127.0.0.1`: this computer only).
+  Without it, it listens on every network interface, as before.
 
 ## 6. Data model
 
@@ -890,7 +903,7 @@ PublicSession = Omit<Session, 'request'> & { request: Omit<CreateSessionRequest,
 | **Reliability** | REQ-NFR-010: A crashing/misbehaving session's `yt-dlp`/`ffmpeg` processes MUST NOT affect any other session's processes. |
 | **Reliability** | REQ-NFR-011: Sessions are never garbage-collected automatically; only an explicit `DELETE` removes one — a terminal session persists in the store for status visibility until then. |
 | **Performance** | REQ-NFR-020: Keyframe gate and MediaMTX-liveness waits MUST be bounded (4s / 15s respectively) — no unbounded wait on any client-visible path. |
-| **Portability — Player** | REQ-NFR-030: The built player bundle MUST run in any modern evergreen browser without a plugin; the demo page's Test tab is the DOM-lifecycle contract check (36 of 37 pass at 1.1.27, see the README's "Testing"). |
+| **Portability — Player** | REQ-NFR-030: The built player bundle MUST run in any modern evergreen browser without a plugin; the demo page's Test tab is the DOM-lifecycle contract check (37 checks). |
 | **Portability — Server** | REQ-NFR-031: The server MUST run on Node 20+ (see `CLAUDE.md`'s Node-version environment gotcha) and MUST start (REST API serving) even when `ffmpeg`/`yt-dlp`/MediaMTX are entirely absent — only session creation/liveness is affected. |
 | **Observability** | REQ-NFR-040: Every session's `yt-dlp`/`ffmpeg` stderr output MUST be logged with a session-id tag prefix (`[ffmpeg][<8-char-id>]` / `[yt-dlp][<8-char-id>]`) for diagnosability. |
 

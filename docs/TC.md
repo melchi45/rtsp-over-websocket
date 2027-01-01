@@ -8,6 +8,7 @@
 
 | Date | Change |
 | --- | --- |
+| 2027-01-01 | Added TC-PLY-157, TC-SRV-017 and TC-SRV-064; `npm run test:server` and `npm run test:e2e`. |
 | 2026-12-31 | Added TC-PLY-156 for REQ-PLY-156. |
 | 2026-12-31 | Added TC-PLY-155 for REQ-PLY-155. |
 | 2026-12-31 | Added TC-PLY-154 for REQ-PLY-154 (same file as TC-PLY-153). |
@@ -131,6 +132,7 @@ Legend: **Auto** = covered by an existing automated test · **Manual** = exercis
 | TC-SRV-028 | REQ-SRV-015 | Unknown session id | `GET /api/sessions/does-not-exist` | `404` | Manual |
 | TC-SRV-029 | REQ-SRV-016 | Live session exists | `DELETE /api/sessions/:id` | `204`; session no longer in `GET /api/sessions`; its `ffmpeg`/`yt-dlp` processes are terminated (verify via `ps`) | Manual |
 | TC-SRV-030 | REQ-SRV-016 | Unknown session id | `DELETE /api/sessions/does-not-exist` | `404` | Manual |
+| TC-SRV-017 | REQ-SRV-017 | — | `npm run test:server`; `npm run test:e2e` | `test:pattern` is accepted, other schemes are not; the probe needs no `yt-dlp`; the session becomes `live` and plays | Auto |
 
 ## 9. Server — transcode session lifecycle
 
@@ -168,6 +170,7 @@ Legend: **Auto** = covered by an existing automated test · **Manual** = exercis
 | TC-SRV-071 | REQ-SRV-060 | — | `npm run start:server:https` | Server starts HTTPS-only on 4001 | Manual |
 | TC-SRV-072 | REQ-SRV-061 | TLS cert/key files deleted/missing | `npm run start:server:https` | Process exits with code 1 and a clear error naming the missing paths | Manual |
 | TC-SRV-073 | REQ-SRV-062 | MediaMTX not running | Start the server (either mode) | Server still starts and serves `/health`/REST API; logs a MediaMTX-unreachable warning | Manual |
+| TC-SRV-064 | REQ-SRV-064 | `RTSP_WS_HOST=127.0.0.1` | Start the server, connect from another computer | Refused; `http://127.0.0.1:4000/health` answers | Manual |
 | TC-SRV-074 | REQ-SRV-070 | Session data present | Inspect any `PublicSession` returned by the REST API | No `password` field anywhere in the JSON | Auto-adjacent (grep the response); also implied by TC-SRV-025/028 |
 
 ## 12. End-to-end (Player + Server)
@@ -175,8 +178,9 @@ Legend: **Auto** = covered by an existing automated test · **Manual** = exercis
 | ID | Requirement | Preconditions | Steps | Expected result | Coverage |
 | --- | --- | --- | --- | --- | --- |
 | TC-E2E-001 | README "Live session in detail" | Server running, all external tools installed | Follow the full flow: probe → create session → wait for `live` → open Player tab with matching channel/credentials → connect → play | Video renders in-browser within the bridge's liveness window; audio plays if not muted; statistics overlay updates | Manual — primary demo-page smoke test, see test-script §3 |
+| TC-E2E-004 | REQ-PLY-157, REQ-SRV-017 | `npm run build:player && npm run build:server`; ffmpeg, MediaMTX, Chrome | `npm run test:e2e` | The test pattern plays in `<video>` and in `<canvas>`; the server goes away: waits of 0, 1, 2, 4 s; it comes back: plays again; `stop()` ends it; gives up after `reconnectMaxAttempts` | Auto, on every pull request |
 | TC-E2E-002 | REQ-SRV-016, REQ-PLY-042 | Playing per TC-E2E-001 | `DELETE` the session while the Player is still connected | Player's WebSocket closes (backend socket closes -> `ws.close()`); Player surfaces a `close`/`error` event | Manual |
-| TC-E2E-003 | Demo page Test tab | Built `dist/` | Open the demo page's **Test** tab | All 37 in-browser contract cases report pass. At 1.1.27 one fails ("GMT loose validation") because the check still expects an older rule | Manual — see test-script §4 |
+| TC-E2E-003 | Demo page Test tab | Built `dist/` | Open the demo page's **Test** tab | All 37 in-browser contract cases report pass. | Manual — see test-script §4 |
 
 ## 13. Player — ONVIF metadata overlay
 
@@ -226,6 +230,7 @@ Legend: **Auto** = covered by an existing automated test · **Manual** = exercis
 | TC-PLY-149e | REQ-PLY-149 | jsdom; the player is the fullscreen element | `keyup` F11 on `document` | One `exitFullscreen()`. `util/fullscreen.test.ts` covers the key rules (editable targets, `defaultPrevented`, focus) with plain objects. |
 | TC-PLY-150 | REQ-PLY-150 | jsdom; one player with a stub transport and `GMT = 9` | Timestamp 16:48:15; `stop()`; set `startTime` 18:36:32; timestamp 16:48:16 (late frame); clear the suspension (as `play()` does); timestamp 18:36:33 | After the late frame `_localTimestamp` stays `null`, `currentTimestamp` equals `startTime`, no `timestamp` event; after the suspension is cleared both update and one event is dispatched. Without the fix `_localTimestamp` becomes 01:48:16 local. |
 | TC-PLY-151 | REQ-PLY-151 | `VideoTagPlayer` timing fields only; first video frame at a fixed UTC time | First audio frame 29 s before, 30 s after, 650 ms after and 100 ms before it in Live; 29 s before it in Playback | 29 s and 30 s: audio starts at the video position and the next frame is accepted. 650 ms: placed by the clock. 100 ms before: skipped, as before. Playback: unchanged. `video/player/video/VideoTagPlayer.audioClock.test.ts`. |
+| TC-PLY-157 | REQ-PLY-157 | `RTSPOverWebSocket.reconnect.test.ts`: the waits and their limit; a stream that worked starts the count again, one that broke at once does not; giving up; `stop()`, `play()` and a discarded player during a wait, and from a listener; the settings |
 | TC-PLY-156 | REQ-PLY-156 | `RTSPOverWebSocket.received.test.ts`: one event for each second with received data or none; nothing without numbers; the panel's total |
 | TC-PLY-155 | REQ-PLY-155 | `VideoTagPlayer.decodeClock.test.ts`: an hour of pictures 33 or 67 ms apart (offset stays under 0.4 s; 29.7 s without the fix) with unchanged presentation times; even pictures; a gap; reordered pictures; a clock that jumps by an hour |
 | TC-PLY-154 | REQ-PLY-154 | `VideoTagPlayer.mediaCallback.test.ts`: the picture after `setMediaCallback(callback)` is encoded as a key frame, the ones after it are not; `null` asks for none |

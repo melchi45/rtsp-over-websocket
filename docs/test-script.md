@@ -13,6 +13,7 @@
 | 2026-08-26 | Added Title/Abstract/Version/Author/History metadata header |
 | 2026-08-26 | Note `mp4Generator.test.ts` coverage in §1; add an optional fMP4 container check to §3 step 6 |
 | 2027-01-01 | Checked against the code: test counts, demo page tabs, the known Test tab failure, and AV1 output (works with ffmpeg 9.0). |
+| 2027-01-01 | Added `test:server` and `test:e2e`; all 37 checks of the Test tab pass |
 
 ---
 
@@ -37,10 +38,12 @@ curl -sS 127.0.0.1:9997/v3/paths/list | head -c 200   # any JSON response (even 
 ## 1. Automated test suite
 
 ```
-npm run test:player        # vitest run — 29 files; see TC.md's Coverage column for what they cover
+npm run test:player        # see TC.md's Coverage column for what they cover
+npm run test:server
+npm run test:e2e           # needs both builds, ffmpeg, MediaMTX and Chrome (CHROME_BIN, else the installed one)
 ```
 
-Expected: 28 files pass and 1 is skipped (the live-device test, version 1.1.27). One known non-regression, per `CLAUDE.md`:
+Expected: all pass; one file of the player is skipped (the live-device test). One known non-regression, per `CLAUDE.md`:
 
 - A `tsc`/`vite`/`vitest` failure whose error path points *into* `node_modules/.bin/` (not a real source file)
   means a `.bin` shim is a plain-copy instead of a symlink in this environment — see `CLAUDE.md`'s "Environment
@@ -121,9 +124,7 @@ this exact flow — otherwise, or to verify by hand, follow these steps:
 1. With the server still running from §3 (or restarted via §3 step 1), open the demo page and click the **Test**
    tab.
 2. Run the suite (page auto-runs on tab open, or via an on-page "Run" control if present).
-3. Expect 36 of the 37 contract cases to pass at version 1.1.27. The known failure is "GMT loose validation › throws
-   only when the value is strictly undefined": the check expects an older rule (see the README's "Testing"). Any other
-   failure is new. Rerun `npm run build:player` first, because the page tests the built file, not the source.
+3. Expect all 37 contract cases to pass. Run `npm run build:player` first, because the page tests the built file, not the source.
 
 ## 5. Negative / failure-path scripts
 
@@ -168,7 +169,7 @@ with no session (expect a `404` RTSP response then close `1008`).
 
 ## 6. Regression checklist before merging a change here
 
-1. `npm run test:player` — all green (or only the documented `.bin` environment failure).
+1. `npm run test:player`, `npm run test:server` and `npm run test:e2e` — all green (or only the documented `.bin` environment failure).
 2. `npm run build:player && npm run build:server` — both succeed with no `tsc` errors.
 3. Section 3 (end-to-end smoke) — at least once per change touching `src/server` or the player's network/mediaSession
    layers.

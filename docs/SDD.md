@@ -16,6 +16,7 @@ responsibilities, public interface, and design notes, one entry per class.*
 | 2026-12-15 | Added the fisheye **Dewarp** context-menu group: `RTSPOverWebSocket.fisheye` (lens: `{ fov, projection, mount, circle }`) shows it, `fisheyeDewarpMode` selects a layout (Original/Dewarp/Panorama/Double Panorama/Quad/Rotate/Hemisphere/1O+3R/1O+8R/4R), `changefisheyedewarp` reports changes. Drawn by the new `FisheyeDewarpView` (WebGL1, one fragment shader, no three.js) from the DOM-free math in `fisheyeDewarp.ts` (vitest-covered, including a proof that no view is a mirror image). `Fisheye3D`/`Fisheye3DMulti` are unchanged. |
 | 2026-12-31 | Removed `Fisheye3D`/`Fisheye3DMulti` and the `three` dependency (GHSA-fq6p-x6j3-cmmq): nothing in `src/player` used them |
 | 2027-01-01 | Checked that every described class still exists; added a table of 11 newer classes that are described only in `docs/player/`. |
+| 2027-01-01 | Corrected the note on `Transport`'s own reconnect, which has no effect |
 
 ---
 
@@ -507,7 +508,7 @@ The WebSocket transport layer for RTSP-over-WebSocket: demultiplexes interleaved
 
 **Responsibilities**
 - `OnReceive` parses each incoming WebSocket message: detects a leading `'RTSP'` text response (handling `Content-Length`-based fragmentation across multiple WebSocket frames) versus a `0x24`-magic-number-prefixed interleaved RTP/RTCP binary frame, dispatching each to the appropriate callback (`rtspCallback`/`rtpCallback`) and firing matching `TransportEvent`s (`'rtsp'`/`'rtp'`).
-- Manages the WebSocket lifecycle (`Connect`, `Disconnect`, `OnOpen`, `OnClose`, `OnError`) including auto-reconnect (`autoconnection`, 500ms retry) and translating WebSocket close/error codes through `WebsocketStatusCode`.
+- Manages the WebSocket lifecycle (`Connect`, `Disconnect`, `OnOpen`, `OnClose`, `OnError`) (its own `autoconnection` retry after 500 ms has no effect, as `Connect()` does nothing while the old socket is still set; the element connects again, REQ-PLY-157) and translating WebSocket close/error codes through `WebsocketStatusCode`.
 - Tracks per-second received-byte statistics via an `IntervalTimer`, reported through `receivedCallback`.
 - Provides a minimal custom pub/sub (`addEventListener`/`removeEventListener`/`dispatchEvent`) independent of the DOM `EventTarget`, plus an `on<type>` handler-property convention.
 
