@@ -17,6 +17,7 @@ and AVI/ZIP muxing off the main thread.*
 | 2026-09-03 | Fixed a real bug in `WebCodecsVideoEncoder`, found live against a real 2048x1536 camera: `encodeQueueSize` didn't count frames still awaiting `encode()`'s own `createImageBitmap()` decode step, only the underlying `VideoEncoder`'s own queue — invisible backpressure that let a real backlog grow unbounded (confirmed live: ~1s to ~28s within one real minute) while the caller's drop-based throttle kept reading 0. Fixed with a new `pendingDecodeCount` field folded into `encodeQueueSize`. See this section and `MEMORY.md`. |
 | 2026-09-04 | `BackupProvider`/`FileMaker` each gained a `debug`/`set debug()` gate (`util/debugLog.ts`, `debug["backup"]` — see `01-elements-interface-exceptions.md`'s new `debug` attribute and `08-util.md`), with new `init()`/`processMessage()` trace points. `BackupProvider.init()` also applies its own `debugConfig` to `sharedFileMaker` — the module-level `FileMaker` singleton this file's own doc comment already documents as shared across *every* channel's `BackupProvider` (only ever constructed once, by whichever channel starts a backup first) — so its debug tracing is subject to the same last-writer-wins sharing as every other piece of its state, not a new caveat introduced by this feature. |
 | 2026-09-08 | Fixed Mermaid render errors (`Expecting ... arrow token, got 'NEWLINE'`) the user hit pasting several of this file's `classDiagram`s into a renderer: eight class-body stereotype annotations (`<<mediaSession, documented elsewhere>>`, `<<Worker, documented in §7>>` ×2, `<<Worker entry, onmessage shim>>` ×4, `<<Worker entry / class in one file>>`, `<<network/http, documented elsewhere>>`, `<<Worker entry, standalone — no wrapped class>>`) crammed a cross-reference/explanation into the stereotype slot instead of a short token — every other stereotype in this doc set (`<<abstract>>`, `<<interface>>`) is a single plain word, and several Mermaid parsers reject the punctuation-heavy ones. Fixed by shortening each to `<<Worker>>` (or removing the annotation entirely where it was purely a cross-reference, e.g. `AudioTalkSession`/`SunapiClient`) — the dropped detail is already covered in this file's own prose everywhere it mattered. `<<base binary writer>>` (plain words, no punctuation) was left as-is, not implicated by the reported errors. See `05-video-tag-player.md`'s/`11-canvas-tag-player.md`'s matching fixes (same day, same underlying pattern, different annotations) and `MEMORY.md`. |
+| 2027-01-01 | Corrected the path of the vendored decoder files (`vendor/runtime/`). Fixed diagrams that did not render. |
 
 ---
 
@@ -425,7 +426,7 @@ classDiagram
     Immediately (not waiting for that callback) `fetch`es the vendored `vendor/ffmpeg.wasm`, sets
     `Module.wasmBinary` to the raw bytes (must happen **before** the glue script runs, since the
     glue's `createWasm()` reads `Module.wasmBinary` synchronously), then `importScripts`s
-    `vendor/ffmpeg.js` to actually boot the Emscripten runtime.
+    `vendor/runtime/ffmpeg.js` to actually boot the Emscripten runtime.
   - No inheritance; standalone class wrapping a vendored ffmpeg.js/ffmpeg.wasm build.
 
 - **Method Analysis**
@@ -596,7 +597,7 @@ sequenceDiagram
 
     RtpClient->>DW: postMessage({ type: 'createDecoder', data: 'H264', channelId })
     DW->>AD: new AssemblyDecoder('H264')
-    AD->>AD: fetch(vendor/ffmpeg.wasm) -> Module.wasmBinary -> importScripts(vendor/ffmpeg.js)
+    AD->>AD: fetch(vendor/ffmpeg.wasm) -> Module.wasmBinary -> importScripts(vendor/runtime/ffmpeg.js)
     AD-->>DW: Module.onRuntimeInitialized -> decoderReadyCallback() (onDecoderReady)
     RtpClient->>DW: postMessage({ type: 'decode', data: frame })
     alt decoder not yet ready
@@ -731,7 +732,7 @@ classDiagram
     fetchFn = fetch)` — same two-stage bootstrap pattern as `AssemblyDecoder`: `fetch`es the
     vendored `vendor/ffmpegAAC.transcoder.wasm` (a **different** vendored asm.js/wasm build than
     the one `AACAudioDecoder.ts` uses on the main thread — see the class doc comment), assigns
-    `Module.wasmBinary`, then `importScripts`s `vendor/ffmpegAAC.transcoder.js`; on
+    `Module.wasmBinary`, then `importScripts`s `vendor/runtime/ffmpegAAC.transcoder.js`; on
     `Module.onRuntimeInitialized`, `cwrap`s the six native functions and calls `this.init(codecType)`.
   - `OUTPUT_BUFFER_SIZE = 4096` constant. No inheritance.
   - Preserved-faithfully quirk: `init()`'s call to `trans2AACGetAACFn(..., outputSize)` always
@@ -960,8 +961,8 @@ sequenceDiagram
     participant MD as MjpegDepacketizer
 
     Session->>MDW: postMessage({ dataArray: [{ deviceType, rtspInterleave, interleavedId, header, payload }, ...] })
-    MDW->>MDW: bufferArray.push(dataArray); setTimeout(depacketize, 0)
-    MDW->>MD: mjpegDepacketizer.deviceType = ...; .interleavedId = ...
+    MDW->>MDW: bufferArray.push(dataArray), setTimeout(depacketize, 0)
+    MDW->>MD: mjpegDepacketizer.deviceType = ..., .interleavedId = ...
     MDW->>MD: mjpegDepacketizer.depacketize(rtspInterleave, header, payload)
     opt RTP marker bit set (frame complete)
         MD->>MDW: gotFrameCallback(frameData) i.e. gotFrame(data)
@@ -1473,7 +1474,7 @@ sequenceDiagram
     participant AH as AudioHeader
 
     BW->>BS: new BackupSession(sendMessage, closeWorker)
-    BW->>BS: channelId = ...; deviceType = ...; gmt = ...; filename = ...; setZipEncrypt(!!password)
+    BW->>BS: channelId = ..., deviceType = ..., gmt = ..., filename = ..., setZipEncrypt(!!password)
     BW->>BS: onVideoData(frameInfo, streamData)
     BS->>BS: setVideoFrameInfo(frameInfo)  %% first frame: fileInfo = {pos:4,...}, sends 'backupResult' 0x0600
     BS->>AFW: createAviFile.initHeader('video', videoFrame)  %% first frame only
@@ -1535,7 +1536,7 @@ sequenceDiagram
 ### `zipWorker` (`worker/backup/zipWorker.ts`)
 
 - **Structure** — no class, no wrapped class either: this file is a standalone Worker script that
-  `importScripts`s the vendored `vendor/minizip-asm.js` UMD bundle (loaded as a classic top-level
+  `importScripts`s the vendored `vendor/runtime/minizip-asm.js` UMD bundle (loaded as a classic top-level
   script, not an ES import, since the vendor bundle isn't an ES module) at load time, then installs
   a single `self.onmessage` handler. This is the one Worker in this document's scope that does
   **not** follow the "thin shim around one real class" pattern — the vendored `Minizip` class comes

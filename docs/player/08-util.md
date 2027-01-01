@@ -21,6 +21,7 @@ subsystem's documentation — data structures, timing, and math utilities.*
 | 2026-12-22 | Added `fullscreen.ts` (REQ-PLY-149 / issue #6): standard-first fullscreen detection, request/exit with swallowed rejections, and the F11 shortcut rule. |
 | 2026-12-30 | Added `h264NoReorder.ts` (`declareNoReorder`/`declareNoReorderInSample`, REQ-PLY-152). |
 | 2026-12-31 | Removed `Fisheye3D`/`Fisheye3DMulti` and the `three` dependency (GHSA-fq6p-x6j3-cmmq): nothing in `src/player` used them |
+| 2027-01-01 | Fixed four broken links in the contents list. |
 
 ---
 
@@ -57,9 +58,9 @@ Everything here is exported from the `util/` barrel, [`src/player/util/index.ts`
 ## Contents
 
 - Data structures: [`BufferList`/`BufferNode`](#bufferlist--buffernode-utilbufferlistts),
-  [`CircularTypedArrayQueue`](#circulartypedarrayqueue-utilcirculartypedarrayqueuets),
-  [`Queue`](#queue-utilqueuets), [`RTSPOverWebSocketMap`](#rtspoverwebsocketmap-utilrtspoverwebsocketmapts)
-- Geometry/statistics: [`Size`](#size-utilsizets), [`Mean`](#mean-utilmeants), [`Median`](#median-utilmedianfxxts)
+  [`CircularTypedArrayQueue`](#circulartypedarrayqueuet-utilcirculartypedarrayqueuets),
+  [`Queue`](#queuet-utilqueuets), [`RTSPOverWebSocketMap`](#rtspoverwebsocketmapv-utilrtspoverwebsocketmapts)
+- Geometry/statistics: [`Size`](#size-utilsizets), [`Mean`](#mean-utilmeants), [`Median`](#median-utilmediants)
 - Timing/environment: [`IntervalTimer`](#intervaltimer-utilintervaltimerts),
   [`browserDetect`](#browserdetect-utilbrowserdetectts)
 - Fisheye dewarping: [`fishEyeMesh.ts`](#fisheyemeshts-utilfisheyemeshts) (`FisheyeMeshGenerator`, `GridMesh`, `MeshVertex`, `FisheyeConfig`),

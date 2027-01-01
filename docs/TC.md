@@ -2,7 +2,7 @@
 
 *Test cases for the Player and Server, each mapped to the [SRS.md](SRS.md) requirement(s) it verifies.*
 
-**Version:** 1.1.10 · **Author:** Youngho Kim
+**Version:** 1.1.27 · **Author:** Youngho Kim
 
 **History**
 
@@ -30,37 +30,43 @@
 | 2026-09-16 | Added TC-PLY-135/136 for REQ-PLY-138 (`attributes.cgi`'s `ROIType` now gates whether a Motion Detection ROI is drawn as an exact polygon or a plain two-point rectangle). |
 | 2026-09-16 | Revised TC-PLY-135 and added TC-PLY-137 through TC-PLY-140 for REQ-PLY-139 (ROI boxes are now hollow, not filled, and a `Window`-less inactive Motion Detection event clears every active window instead of being dropped). |
 | 2026-09-16 | Added TC-PLY-141b (confirms a `Window`-present inactive event still targets just that one window, not REQ-PLY-139's "clear everything" fallback) and TC-PLY-142b for REQ-PLY-144 (the "Motion Detection" switch re-dispatches `'motiondetectionshow'`/re-fetches the ROI catalog on every re-show, not just the first). |
+| 2027-01-01 | Coverage column corrected: many "Auto" rows pointed to test files that are not in this repository. TC-PLY-004 and TC-E2E-003 expected results updated. |
 
 ---
 
 Test cases for the Player and Server, each mapped to the [SRS.md](SRS.md) requirement(s) it verifies. "Automated"
-cases already exist as vitest suites (`npm run test:player`) or the demo page's in-browser Test tab; "Manual" cases
+cases exist as vitest suites (`npm run test:player`) or the demo page's in-browser Test tab; "Manual" cases
 are executed by hand following [test-script.md](test-script.md). Case IDs are referenced from that script.
 
 Legend: **Auto** = covered by an existing automated test · **Manual** = exercised via the demo page/API by hand ·
 **Both** = automated coverage exists and a manual smoke case is also defined.
 
+> **Checked on 2027-01-01.** "Auto — Test tab" means one of the 37 checks on the demo page's Test tab. "Not automated
+> here" means that the row once pointed to a test file that is not in this repository
+> (`custom/RTSPOverWebSocket.test.ts`, `interface/*.test.ts`, `legacyHostInterface/*.test.ts`), so it must be checked
+> by hand.
+
 ## 1. Player — attribute validation
 
 | ID | Requirement | Preconditions | Steps | Expected result | Coverage |
 | --- | --- | --- | --- | --- | --- |
-| TC-PLY-001 | REQ-PLY-011 | Element not yet connected | Set `channel="0"` (or negative) | Throws `RTSPOverWebSocketError` with `errorCode` for `0x0413` | Auto — `custom/RTSPOverWebSocket.test.ts` |
-| TC-PLY-002 | REQ-PLY-011 | — | Set `channel="1"` | `_channel` internally becomes `0`; `changechannel` event fires with `{channel: 0}` | Auto |
-| TC-PLY-003 | REQ-PLY-012 | — | Set `profile_number="abc"` (non-integer) | Throws with `0x0414` code | Auto |
-| TC-PLY-004 | REQ-PLY-017 | — | Set `mode="invalid"` on `connectedCallback` | Throws with `0x0412` code | Auto |
-| TC-PLY-005 | REQ-PLY-023 | — | Set `type="bogus"` | Throws with `0x0414` code | Auto |
-| TC-PLY-006 | REQ-PLY-024 | — | Set `usesubstream="maybe"` | Throws with `0x0414` code | Auto |
-| TC-PLY-007 | REQ-PLY-027 | — | Set `codec="MPEG2"` (unsupported) | Throws with `0x0414` code | Auto |
-| TC-PLY-008 | REQ-PLY-029 | — | Set an attribute not in `observedAttributes` | `console.warn` logged, no throw | Auto |
-| TC-PLY-009 | REQ-PLY-100 | — | Set `android` attribute via markup | Throws (legacy quirk: `newValue` is always a string, never satisfies the legacy `typeof === 'boolean'` check) — MUST reproduce, not fix | Auto |
-| TC-PLY-010 | REQ-PLY-047 | — | Set `startTime` to a non-ISO-8601 string | Throws with `0x0414` code | Auto |
+| TC-PLY-001 | REQ-PLY-011 | Element not yet connected | Set `channel="0"` (or negative) | Throws `RTSPOverWebSocketError` with `errorCode` for `0x0413` | Auto — Test tab |
+| TC-PLY-002 | REQ-PLY-011 | — | Set `channel="1"` | `_channel` internally becomes `0`; `changechannel` event fires with `{channel: 0}` | Auto — Test tab |
+| TC-PLY-003 | REQ-PLY-012 | — | Set `profile_number="abc"` (non-integer) | Throws with `0x0414` code | Auto — Test tab |
+| TC-PLY-004 | REQ-PLY-017 | — | Set `mode="invalid"` on `connectedCallback` | Error `0x0412` is caught inside the element and logged, not thrown to the page | Auto — Test tab |
+| TC-PLY-005 | REQ-PLY-023 | — | Set `type="bogus"` | Throws with `0x0414` code | Not automated here |
+| TC-PLY-006 | REQ-PLY-024 | — | Set `usesubstream="maybe"` | Throws with `0x0414` code | Not automated here |
+| TC-PLY-007 | REQ-PLY-027 | — | Set `codec="MPEG2"` (unsupported) | Throws with `0x0414` code | Not automated here |
+| TC-PLY-008 | REQ-PLY-029 | — | Set an attribute not in `observedAttributes` | `console.warn` logged, no throw | Not automated here |
+| TC-PLY-009 | REQ-PLY-100 | — | Set `android` attribute via markup | Throws (legacy quirk: `newValue` is always a string, never satisfies the legacy `typeof === 'boolean'` check) — MUST reproduce, not fix | Not automated here |
+| TC-PLY-010 | REQ-PLY-047 | — | Set `startTime` to a non-ISO-8601 string | Throws with `0x0414` code | Auto — Test tab |
 
 ## 2. Player — playback control and state
 
 | ID | Requirement | Preconditions | Steps | Expected result | Coverage |
 | --- | --- | --- | --- | --- | --- |
-| TC-PLY-020 | REQ-PLY-046 | `playType = LIVE`, playing | Set `playType = INSTANTPLAYBACK` | Live playback pauses; `init` control command issued; `info.media.type` becomes `'instantplayback'` | Auto |
-| TC-PLY-021 | REQ-PLY-046 | `playType = INSTANTPLAYBACK` | Set `playType = LIVE` | Playback resumes | Auto |
+| TC-PLY-020 | REQ-PLY-046 | `playType = LIVE`, playing | Set `playType = INSTANTPLAYBACK` | Live playback pauses; `init` control command issued; `info.media.type` becomes `'instantplayback'` | Not automated here |
+| TC-PLY-021 | REQ-PLY-046 | `playType = INSTANTPLAYBACK` | Set `playType = LIVE` | Playback resumes | Not automated here |
 | TC-PLY-022 | REQ-PLY-040..042 | Connected to a live session (see §5) | Call `play()`, then `pause()`, then `resume()`, then `stop()` | State transitions `STOPPED→PLAYING→PAUSED→PLAYING→STOPPED`; video renders while `PLAYING` | Manual (see test-script §3) |
 | TC-PLY-023 | REQ-PLY-043 | `playType = PLAYBACK`, playing | Call `speed()` at each `RTSPOverWebSocketPlaySpeed` entry | Playback rate changes accordingly; reverse ("seek_*") entries play backward | Manual |
 | TC-PLY-024 | REQ-PLY-050, 051 | Playing with audio | Call `mute()`, verify `isMute() === true`; `unmute()`; `setAudioVolume(50)`, verify `getAudioVolume() === 50` | Audio state matches each call | Manual |
@@ -70,26 +76,26 @@ Legend: **Auto** = covered by an existing automated test · **Manual** = exercis
 
 | ID | Requirement | Preconditions | Steps | Expected result | Coverage |
 | --- | --- | --- | --- | --- | --- |
-| TC-PLY-030 | REQ-PLY-070 | — | `addEventListener('changechannel', cb)`, set `channel` | `cb` invoked with the new channel payload | Auto |
-| TC-PLY-031 | REQ-PLY-070 | — | `addEventListener(...)`, then `removeEventListener(...)`, then trigger the event again | `cb` is NOT invoked the second time | Auto |
+| TC-PLY-030 | REQ-PLY-070 | — | `addEventListener('changechannel', cb)`, set `channel` | `cb` invoked with the new channel payload | Auto — Test tab |
+| TC-PLY-031 | REQ-PLY-070 | — | `addEventListener(...)`, then `removeEventListener(...)`, then trigger the event again | `cb` is NOT invoked the second time | Auto — Test tab |
 | TC-PLY-032 | REQ-PLY-071, REQ-PLY-090 | Bad credentials configured (see TC-SRV-041) | Connect | An `error` event fires carrying an `AuthError`-shaped payload (`errorCode`, `channel`, `place`) | Manual |
-| TC-PLY-033 | REQ-PLY-091 | — | Construct each of `RTSPOverWebSocketError`/`AuthError`/`RTCPError`/`RTSPError`/`SunapiError` via the options-object form | Instance's `.channel`/`.element`/`.errorCode`/`.place`/`.message`/`.name` are all set as given | Auto — `exceptions/*.test.ts` |
+| TC-PLY-033 | REQ-PLY-091 | — | Construct each of `RTSPOverWebSocketError`/`AuthError`/`RTCPError`/`RTSPError`/`SunapiError` via the options-object form | Instance's `.channel`/`.element`/`.errorCode`/`.place`/`.message`/`.name` are all set as given | Not automated here |
 
 ## 4. Player — `StreamManager` / `StreamPlayer` contract
 
 | ID | Requirement | Preconditions | Steps | Expected result | Coverage |
 | --- | --- | --- | --- | --- | --- |
-| TC-PLY-040 | Design §2.2 | Two elements with distinct `id`s | `initStreamPlayer(info1, ...)`, `initStreamPlayer(info2, ...)` | Two independent `StreamPlayer` instances are registered, looked up correctly by their respective `playerId` | Auto — `interface/StreamManager.test.ts` |
-| TC-PLY-041 | Design §2.2 | A player already registered for an id | `initStreamPlayer(sameInfo, ...)` again | No new `StreamPlayer` created; existing one receives a `reassignCanvas` control command | Auto |
-| TC-PLY-042 | Design §2.2 | Registered player | `destroyPlayer(channelId, elementId)` | Player is sent `initVideo(false)`/`setLiveMode('canvas')`/audio-volume-0 commands, then removed from the registry | Auto |
-| TC-PLY-043 | — | Registered player | `getVideoWidth/Height/CodecType(channelId, elementId)` | Returns the underlying `StreamPlayer`'s reported values | Auto — `interface/StreamPlayer.test.ts` |
+| TC-PLY-040 | Design §2.2 | Two elements with distinct `id`s | `initStreamPlayer(info1, ...)`, `initStreamPlayer(info2, ...)` | Two independent `StreamPlayer` instances are registered, looked up correctly by their respective `playerId` | Not automated here |
+| TC-PLY-041 | Design §2.2 | A player already registered for an id | `initStreamPlayer(sameInfo, ...)` again | No new `StreamPlayer` created; existing one receives a `reassignCanvas` control command | Not automated here |
+| TC-PLY-042 | Design §2.2 | Registered player | `destroyPlayer(channelId, elementId)` | Player is sent `initVideo(false)`/`setLiveMode('canvas')`/audio-volume-0 commands, then removed from the registry | Not automated here |
+| TC-PLY-043 | — | Registered player | `getVideoWidth/Height/CodecType(channelId, elementId)` | Returns the underlying `StreamPlayer`'s reported values | Not automated here |
 
 ## 5. Player — `legacyHostInterface` contract
 
 | ID | Requirement | Preconditions | Steps | Expected result | Coverage |
 | --- | --- | --- | --- | --- | --- |
-| TC-PLY-050 | Design §2.6 | Mocked `StreamManagerHandle`/legacy host-framework services | `createRTSPOverWebSocketStreamInterface(deps)`, call `init`, `changeStreamInfo`, `controlWorker`, `destroyPlayer` | Each call forwards to the corresponding mocked `StreamManager` method with correctly-shaped arguments | Auto — `legacyHostInterface/streamInterface.test.ts` |
-| TC-PLY-051 | Design §2.6 | Mocked `RTSPOverWebSocketStreamInterface`, jQuery stub (`test-support/jqueryStub.ts`) | `createRTSPOverWebSocketStreamDirective(deps)`, exercise `link`/scope wiring | Directive definition object has `restrict: 'E'`, correct `scope` bindings, and wires `$on('$destroy', ...)` to `destroyPlayer` | Auto — `legacyHostInterface/streamCanvas.test.ts` |
+| TC-PLY-050 | Design §2.6 | Mocked `StreamManagerHandle`/legacy host-framework services | `createRTSPOverWebSocketStreamInterface(deps)`, call `init`, `changeStreamInfo`, `controlWorker`, `destroyPlayer` | Each call forwards to the corresponding mocked `StreamManager` method with correctly-shaped arguments | Not automated here |
+| TC-PLY-051 | Design §2.6 | Mocked `RTSPOverWebSocketStreamInterface`, jQuery stub (`test-support/jqueryStub.ts`) | `createRTSPOverWebSocketStreamDirective(deps)`, exercise `link`/scope wiring | Directive definition object has `restrict: 'E'`, correct `scope` bindings, and wires `$on('$destroy', ...)` to `destroyPlayer` | Not automated here |
 
 ## 6. Server — REST API `/api/youtube`
 
@@ -168,9 +174,9 @@ Legend: **Auto** = covered by an existing automated test · **Manual** = exercis
 
 | ID | Requirement | Preconditions | Steps | Expected result | Coverage |
 | --- | --- | --- | --- | --- | --- |
-| TC-E2E-001 | README "Server ↔ Player: live-session flow" | Server running, all external tools installed | Follow the full flow: probe → create session → wait for `live` → open Player tab with matching channel/credentials → connect → play | Video renders in-browser within the bridge's liveness window; audio plays if not muted; statistics overlay updates | Manual — primary demo-page smoke test, see test-script §3 |
+| TC-E2E-001 | README "Live session in detail" | Server running, all external tools installed | Follow the full flow: probe → create session → wait for `live` → open Player tab with matching channel/credentials → connect → play | Video renders in-browser within the bridge's liveness window; audio plays if not muted; statistics overlay updates | Manual — primary demo-page smoke test, see test-script §3 |
 | TC-E2E-002 | REQ-SRV-016, REQ-PLY-042 | Playing per TC-E2E-001 | `DELETE` the session while the Player is still connected | Player's WebSocket closes (backend socket closes -> `ws.close()`); Player surfaces a `close`/`error` event | Manual |
-| TC-E2E-003 | Demo page Test tab | Built `dist/` | Open the demo page's **Test** tab | All 37 in-browser contract cases (same suite as `custom/RTSPOverWebSocket.test.ts` under `jsdom`) report pass, independent of Node/vitest | Manual — see test-script §4 |
+| TC-E2E-003 | Demo page Test tab | Built `dist/` | Open the demo page's **Test** tab | All 37 in-browser contract cases report pass. At 1.1.27 one fails ("GMT loose validation") because the check still expects an older rule | Manual — see test-script §4 |
 
 ## 13. Player — ONVIF metadata overlay
 

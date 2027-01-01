@@ -3,7 +3,7 @@
 *Why this repository exists: the problem it solves, who it's for, and what "success" looks like for the
 `<rtsp-over-websocket>` player and its demo server.*
 
-**Version:** 1.1.0 · **Author:** Youngho Kim · **Milestone:** —
+**Version:** 1.1.27 · **Author:** Youngho Kim · **Milestone:** —
 
 **History**
 
@@ -13,6 +13,7 @@
 | 2026-08-26 | Added Title/Abstract/Version/Author/History metadata header |
 | 2026-08-26 | Note `deno`/`bgutil-ytdlp-pot-provider` in the external-tools constraint (`e9a7e70`) |
 | 2026-12-31 | Removed `Fisheye3D`/`Fisheye3DMulti` and the `three` dependency (GHSA-fq6p-x6j3-cmmq): nothing in `src/player` used them |
+| 2027-01-01 | Checked against the repository: RTSP/1.0 reference (RFC 2326), parity tests and `legacy-player` submodule are not present. |
 
 ---
 
@@ -57,15 +58,14 @@ testable without any camera hardware.
 | --- | --- |
 | **Frontend engineer embedding live/playback video** | Drops `<rtsp-over-websocket>` into any HTML/JS/framework page, points it at a camera or NVR channel, gets live or recorded playback with zero legacy host-framework dependency. |
 | **QA / developer without camera hardware** | Uses `src/server`'s YouTube-transcode pipeline to stand up a live RTSP-over-WebSocket source in minutes, exercising the exact same player code path a real camera would. |
-| **Maintainer porting remaining legacy surface area** | Uses the parity test harness (`test-support/loadLegacyModule.ts` + the `legacy-player` submodule) to verify new TypeScript ports are byte-for-byte behaviorally identical to legacy before removing the old code entirely. |
+| **Maintainer porting remaining legacy surface area** | Ports legacy code to TypeScript and checks it with the vitest suite and the demo page. (The former parity test harness is not part of this repository today.) |
 | **Host-app integrator (legacy host-framework consumer)** | Migrates incrementally via `src/player/legacyHostInterface`, which reproduces the old factory/directive wiring on top of the new core, instead of a hard cutover. |
 
 ## 5. Goals
 
 - A single, dependency-light, ESM-importable `<rtsp-over-websocket>` custom element usable from any framework or
   no framework at all.
-- Full behavioral parity with the legacy player for every ported module, verified by automated tests, not
-  spot-checking.
+- Full behavioral parity with the legacy player for every ported module, documented at the place where it is preserved.
 - A demo/dev server that lets anyone — with no camera and no access to this project's original production
   environment — build, run, and see the player working end to end against a real (if synthetic) live RTSP source.
 - Complete removal of old-brand naming from the codebase, including test fixtures and comments.
@@ -73,7 +73,7 @@ testable without any camera hardware.
 ## 6. Non-goals
 
 - **Not a general-purpose video conferencing or WebRTC solution.** The wire protocol is RTSP-over-WebSocket
-  specifically (RFC 7826 interleaved framing tunneled through a plain WebSocket) — not SIP, WebRTC, or HLS/DASH.
+  specifically (RTSP/1.0 with interleaved framing, RFC 2326 §10.12, tunneled through a plain WebSocket) — not SIP, WebRTC, or HLS/DASH.
 - **`src/server` is a demo/dev tool, not a production media server.** It has no auth beyond per-session RTSP
   digest credentials, permissive CORS (`Access-Control-Allow-Origin: *`), and in-memory (non-persistent) session
   state — see [PRD.md](PRD.md) §5 and [SRS.md](SRS.md) for the explicit boundaries.
@@ -84,8 +84,7 @@ testable without any camera hardware.
 
 - A developer with no prior knowledge of this repo can go from `git clone` to a live stream playing in a browser
   using only [README.md](../README.md) and the "External tools" it documents.
-- `npm run test:player` passes with the `legacy-player` submodule checked out, covering every ported module with
-  parity or contract tests (see [ARCHITECTURE.md](ARCHITECTURE.md)'s "Testing strategy" section).
+- `npm run test:player` passes (see [ARCHITECTURE.md](ARCHITECTURE.md)'s "Testing strategy" section for what it covers).
 - No occurrence of old-brand naming remains in identifiers, comments, docs, or test fixtures.
 - The demo page's Test tab (37 in-browser contract cases, `src/index.html`) passes independently of Node/vitest,
   confirming the built artifact — not just the source — behaves correctly in a real browser.
@@ -97,12 +96,12 @@ testable without any camera hardware.
   Token provider (see [README.md](../README.md#external-tools-required-by-srcserver)). Without `ffmpeg`/`yt-dlp`/
   MediaMTX the REST API still serves but sessions cannot reach `live` at all; without `deno`/the PO Token
   provider, sessions still work for videos that don't need them, but most modern videos fail with a `403`.
-- The legacy parity test suite assumes a `legacy-player` git submodule is checked out; it is not always present,
-  and tests depending on it fail with `ENOENT` (not a logic failure) when it's absent.
+- The legacy source and the parity tests that need it are not in this repository, so parity cannot be re-checked here
+  automatically.
 
 ## 9. Risks
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
 | YouTube changes break `yt-dlp` extraction | Demo pipeline (not the player itself) stops reaching `live` | Documented in README as an environment gotcha; `yt-dlp` update path (standalone binary over apt package) is called out explicitly |
-| Legacy quirk misidentified as a bug and "fixed" | Silent behavioral regression for real consumers relying on the quirk | Parity tests + explicit inline documentation of every preserved quirk (see `CLAUDE.md`) |
+| Legacy quirk misidentified as a bug and "fixed" | Silent behavioral regression for real consumers relying on the quirk | Explicit inline documentation of every preserved quirk (see `CLAUDE.md`) |

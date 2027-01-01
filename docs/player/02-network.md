@@ -28,6 +28,7 @@ client, with concrete method behavior, wire framing, and RFC citations.*
 | 2026-09-11 | Fix `startSipCallPolling()` silently swallowing every `getSIPCallStatus()` (`network.cgi?msubmenu=sipcall&action=check`) failure: reported from the `wisenet-camera-discovery` extension side as "action=check 처리가 안되고 있습니다" (the endpoint doesn't seem to be handled at all) — with zero console output either way, a failing poll was indistinguishable from a healthy one that just hadn't seen a state change yet. The `.catch()` routed through `this.debugLog.debug(...)`, gated off by default (a consumer must opt into `debug: { network: true, level: 'debug' }`, and even then `'debug'`-level calls are below the default `'warning'` log-level threshold) — inconsistent with this codebase's own convention of raw, always-on `console.error(...)` for genuine request failures (see `AttributeService.ts`'s calls, explicitly called out as untouched in the 2026-09-04 gating entry above). Now `console.error('[SunapiManager] sipcall status poll failed', error)` unconditionally, so a stale digest nonce / 401 / the device not actually implementing the endpoint despite reporting `Network/Support/SIP` true / a network error all become visible in devtools without any debug config. See `MEMORY.md` for the investigation. |
 | 2026-09-15 | Added `getTemperatureDifferenceRules(channel)` (`/stw-cgi/eventsources.cgi?msubmenu=temperaturedifference&action=view&Channel=<N>`, `channel` 0-based), requested directly by the user, for the new Temperature Difference context-menu row (see `docs/player/10-onvif-metadata-overlay.md`). A one-shot rule-catalog fetch, not a poll — `RTSPOverWebSocket` joins its `RuleName`/`ThresholdTemperature` entries against live ONVIF `RuleName`/`State` events itself. |
 | 2026-09-11 | Found the actual root cause of the same "action=check 처리가 안되고 있습니다" report after the fix above surfaced no console error at all: `detectSipSupport(attributes)` was **private**, callable only from `init()`'s own `attributes.cgi` success handler — but `init()` unconditionally constructs its own internal `SunapiClient` and issues that `attributes.cgi` GET itself, so a consumer that instead `attach()`es an external `SunapiClientLike` (bypassing `init()` entirely — e.g. a device with an untrusted TLS certificate routed through a native-messaging proxy, `wisenet-camera-discovery`'s `nativeSunapiClient.ts`) never has SIP detection run at all: `_supportSIP` stays permanently `false`, `startSipCallPolling()` never starts, and `action=check` is never sent, with no error to show for it since nothing ever tried. Live-confirmed against a real device on this exact path: `attributes.cgi`'s XML correctly reports `Network/Support/SIP` as `True`, but the consumer's own console log showed the SUNAPI request sequence jumping straight from `attributes.cgi` to `getclientip`/`deviceinfo`/`videosource`/etc. with no `sipcall` request ever appearing. Fixed by making `detectSipSupport()` public so such a consumer can call it directly with its own already-resolved `attributes.cgi` response (idempotent, identical behavior to `init()`'s internal call) — see `MEMORY.md` for the full trace and the consuming-side fix in `wisenet-camera-discovery`. |
+| 2027-01-01 | Fixed a diagram that did not render (a `;` or `{}` inside a Mermaid label). |
 
 ---
 
@@ -405,14 +406,14 @@ sequenceDiagram
         RC->>RC: unahtuorizedCount++ (=2) -> report error 0x0206, wait
         Note over App,RC: caller prompts user for new credentials
         App->>RC: retryWithCredentials(username, password)
-        RC->>RC: unahtuorizedCount = 0; formDigestAuthHeader(rtspUrl) again\n(same cached wwwAuthenticate, no reconnect)
+        RC->>RC: unahtuorizedCount = 0, formDigestAuthHeader(rtspUrl) again\n(same cached wwwAuthenticate, no reconnect)
         RC->>TR: SendRtspCommand("DESCRIBE ... Authorization: Digest ...")
         TR->>Srv: DESCRIBE (re-authenticated)
     end
     Srv-->>TR: 200 OK + SDP
     TR-->>RC: RtspResponseHandler(200)
     RC->>RC: handleResponse200() -> parseDescribeResponse, SDPinfo built -> SETUP
-    RC->>TR: SendRtspCommand("SETUP <track> ... Transport: RTP/AVP/TCP;unicast;interleaved=0-1")
+    RC->>TR: SendRtspCommand("SETUP <track> ... Transport: RTP/AVP/TCP,unicast,interleaved=0-1")
     Srv-->>TR: 200 OK (Session, Transport interleaved ids)
     TR-->>RC: RtspResponseHandler(200)
     RC->>RC: handleResponse200() -> SessionId set, next track or PLAY

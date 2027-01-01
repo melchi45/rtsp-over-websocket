@@ -4,7 +4,7 @@
 sequence diagrams, and the specific algorithms behind the Server's transcode/bridge/keyframe-gate logic and the
 Player's custom-element/StreamPlayer wiring.*
 
-**Version:** 1.1.21 · **Author:** Youngho Kim · **Milestone:** —
+**Version:** 1.1.27 · **Author:** Youngho Kim · **Milestone:** —
 
 **History**
 
@@ -39,6 +39,7 @@ Player's custom-element/StreamPlayer wiring.*
 | 2026-09-16 | §2.7: three more rows (REQ-PLY-142: "Digital Input"/"Relay"/"Audio Detection"), requested directly by the user, all found batched together in one real `onmeta` dump. Zero new algorithm again — three more straight copies of `fireDetectionContainer` (eighth/ninth/tenth `OnvifOverlay` containers), differing only in their own key field and label-text format. The one mildly interesting piece: `renderRelayTokens()` extracts a trailing-digit suffix from `RelayToken` (`/(\d+)$/`) purely for display, since the live ONVIF event itself carries no separate "display number" field — `onvifMetadata.ts` passes the raw token through unparsed and `OnvifOverlay` does the cosmetic extraction at render time. See `MEMORY.md`. |
 | 2026-09-16 | §2.7: REQ-PLY-143 -- `onvifMetadata.ts`'s Digital Input/Relay parsers now each check two topic-suffix forms (with and without an embedded `tns1:` before `Trigger`) instead of one, and `parseOnvifRelayEventsFromValue()` tries a second wire shape (`Index`/`AlarmOutID`/`Level`, the same shape Digital Input uses) when `RelayToken`/`LogicalState` aren't both present on a notification. `OnvifRelayEvent.relayToken` absorbs the normalization (set from whichever shape matched), so nothing downstream of the parser (`RTSPOverWebSocket.mergeRelayEvents()`, `OnvifOverlay.renderRelayTokens()`) needed to change. No rendering/placement change at all -- confirmed directly by the user across several follow-up real captures (Relay on, Relay off, Digital Input off) that the existing show-only-while-active behavior is exactly what's wanted. See `MEMORY.md`. |
 | 2026-09-16 | §2.7: REQ-PLY-144, requested directly by the user. The "Motion Detection" switch's `onChange` now dispatches a new `'motiondetectionshow'` event (`{channel, visible}`, same shape `'earlyfiredetectionshow'` already uses) on every toggle, not just once at connect time -- lets the consuming page re-fetch `getMotionDetectionConfig()` and re-push `motionDetectionRois` each time the overlay is re-shown, picking up an ROI reconfiguration made after the initial connect without needing a full reconnect. No `OnvifOverlay`/rendering change -- purely an `RTSPOverWebSocket.ts` wiring addition alongside the pre-existing eager connect-time fetch (kept, not replaced). See `MEMORY.md`. |
+| 2027-01-01 | Checked §1, §2.1–§2.6 and §3 against the code. Corrected: the element creates `StreamPlayer` directly (`StreamManager` is legacy-host only), SHA-256 in the digest formula, a typo in the §1.1 diagram, missing `RtpClient`, `elements/` path, `contextmenuDiv()`. Added a plain-language explanation under every diagram, plus server call-stack and data-class diagrams (§1.4, §1.7). |
 
 ---
 
@@ -57,13 +58,19 @@ Implements REQ-SRV-030..032.
 stateDiagram-v2
     [*] --> starting: POST /api/sessions
     starting --> live: ffmpeg stderr matches /frame=\s*\d+/
-    starting --> failed: no frame= within 20s (TRANSCODE_STARTUP_TIMEOUT_MS)\nor yt-dlp/ffmpeg spawn error\nor either exits non-zero during startup
-    live --> stopped: DELETE /api/sessions/:id\n(explicit stopTranscode())
-    live --> failed: ffmpeg exits non-zero/signal\n(not precedeㅂ그 d by DELETE)
-    live --> stopped: ffmpeg exits code 0
+    starting --> stopped: DELETE, or the video ends at once
+    starting --> failed: no frame= in 20s,<br/>or yt-dlp/ffmpeg fails
+    live --> stopped: DELETE
+    live --> failed: ffmpeg fails
+    live --> stopped: video ends<br/>(exit code 0)
     stopped --> [*]: channel reusable immediately
     failed --> [*]: channel reusable immediately
 ```
+
+**How to read it.** A box is a status a session can have and an arrow is an event that changes it. Every session
+begins as `starting`. It becomes `live` when `ffmpeg` reports its first finished frame. It ends as `stopped` (the
+video finished or somebody stopped it) or `failed` (something went wrong). `DELETE` also removes the session from the
+list, so a deleted session is no longer shown with any status. The 20 seconds are `TRANSCODE_STARTUP_TIMEOUT_MS`.
 
 Key invariant (`transcodeSession.ts`'s `fail()`): once a session is already `live`, an unrelated startup-phase
 failure path must not retroactively mark it failed — the `settled` flag partitions "still starting" from "was
@@ -91,6 +98,10 @@ flowchart LR
     A["yt-dlp<br/>-f 'bestvideo[height<=H][vcodec^=avc1]+bestaudio/…'<br/>--merge-output-format mp4 -o -"] -->|stdout pipe| B["ffmpeg<br/>-re -i pipe:0"]
     B -->|"-c:v … -c:a … -f rtsp -rtsp_transport tcp"| C["MediaMTX<br/>rtsp://127.0.0.1:8554/&lt;sessionId&gt;"]
 ```
+
+**How to read it.** Three programs work like an assembly line. `yt-dlp` downloads the video and writes it to its
+output. `ffmpeg` reads that output directly, converts it at normal playing speed (`-re`) and sends the result to
+MediaMTX. No video file is saved on the way. `H` is the chosen height, for example 480.
 
 Design decisions worth preserving intent for (see inline comments in `transcodeSession.ts` for the full empirical
 justification of each):
@@ -152,6 +163,9 @@ flowchart TD
     Mweb --> MwebOutcome["Confirmed live: full DASH ladder exposed,<br/>downloads cleanly with a real PO Token."]
 ```
 
+**How to read it.** The server asks two yes/no questions before it starts `yt-dlp`. Only if both helpers are there
+does it force the `mweb` client. Otherwise it leaves the choice to `yt-dlp`, which still works for some videos.
+
 **Request flow** — once `yt-dlp` is actually running, the message order behind the diagram above:
 
 ```mermaid
@@ -167,7 +181,7 @@ sequenceDiagram
     TS->>Pot: GET /ping (1s timeout)
     Pot-->>TS: reachable (status < 500) or timeout/error
     alt both checks pass
-        TS->>YD: spawn with --extractor-args youtube:player_client=mweb\n(env PATH prepends ~/.deno/bin either way)
+        TS->>YD: spawn with --extractor-args youtube:player_client=mweb<br/>(env PATH prepends ~/.deno/bin either way)
     else either check fails
         TS->>YD: spawn with no --extractor-args override (yt-dlp's own default client mix)
     end
@@ -185,6 +199,10 @@ sequenceDiagram
     YD->>GV: GET DASH format URL (+ PO Token if required)
     GV-->>YD: video/audio bytes (stdout, piped into ffmpeg)
 ```
+
+**How to read it.** Time runs downwards. `alt` means "one of these two happens" and `opt` means "only if needed".
+`deno` runs a small puzzle program that YouTube sends, and the PO Token provider fetches a proof that Google accepts.
+With both, YouTube hands over the video data in the last two lines.
 
 Note the two failure-independence points this diagram makes explicit: `hasDeno()`/`potProviderReachable()` only
 gate whether `mweb` is *forced* (§1.3's bullet above) — `yt-dlp`'s own default client mix will still attempt the
@@ -209,7 +227,7 @@ sequenceDiagram
     alt session has username/password
         B-->>C: 401 + WWW-Authenticate: Digest nonce=…
         C->>B: same request + Authorization: Digest …
-        B->>B: verifyDigest(session.username/password) — fail (up to 3x)? re-challenge; >3? close(1008)
+        B->>B: verifyDigest(session.username/password) — fail (up to 3x)? re-challenge, more than 3x? close(1008)
     else session created with empty username/password
         Note over B: no auth configured — challenge skipped entirely
     end
@@ -222,6 +240,34 @@ sequenceDiagram
     B-->>C: relay (gated or passthrough)
     Note over C,M: all further C<->B<->M traffic is a raw relay
 ```
+
+**How to read it.** `C` is the player, `B` is this server's bridge and `M` is MediaMTX. The first message decides
+everything: the bridge checks that it is RTSP, finds the channel number in it, finds the session and checks the
+password. After "awaiting-auth -> relaying" the bridge only copies data. `close(...)` with a number means the bridge
+hangs up, and the number tells the reason: `1002` not RTSP, `1008` unknown channel or too many wrong passwords,
+`1011` the video never became ready. The player's first message is always `OPTIONS`.
+
+**Call stack.** The same steps as functions, so that you can follow them in the code:
+
+```mermaid
+flowchart TD
+    A["HTTP 'upgrade' event<br/>attachRtspOverWebSocketServer()"] --> B["handleConnection(ws)"]
+    B --> C["ws.on('message')"]
+    C --> D["parseRtspRequestLine() → extractChannel()<br/>→ sessionStore.findByChannel()"]
+    D --> E{"verifyDigest()"}
+    E -- "no or wrong answer" --> F["challenge(): send 401"]
+    F -. "next message" .-> C
+    E -- "correct" --> G["waitForLive()<br/>up to 15 s"]
+    G --> H["connectBackend()<br/>TCP to MediaMTX"]
+    H --> I["rewriteRequestUri() → write to MediaMTX"]
+    H --> J["backendSocket.on('data')"]
+    J --> K["classifyVideoRtpPacket()<br/>only until the first keyframe"]
+    K --> L["ws.send()"]
+```
+
+**How to read it.** Solid arrows are calls in the order they happen. The dotted arrow goes back because a `401` makes
+the player send its request again. The two arrows that leave `connectBackend()` are the two directions of the
+connection: the player's requests go down on one side and MediaMTX's answers and video come back on the other.
 
 `rewriteRequestUri` (REQ-SRV-046) has two branches, checked in order: if the request URI already starts with the
 backend target URI, forward unchanged (the client built it from our own `DESCRIBE` response's `Content-Base`); else
@@ -238,12 +284,17 @@ stateDiagram-v2
     [*] --> Unknown: connection start
     Unknown --> Tracking: DESCRIBE response SDP has m=video with H264/H265 rtpmap
     Unknown --> Disabled: DESCRIBE has no video, or codec is MJPEG/VP8/VP9/AV1
-    Tracking --> Gating: SETUP response for the video track\n(Transport: interleaved=N-M captured)
-    Gating --> Open: IDR/IRAP NAL observed in a video RTP packet\n(single, or inside STAP-A/AP aggregate)
-    Gating --> Open: KEYFRAME_GATE_TIMEOUT_MS (4s) elapsed\n(fail-open)
-    Gating --> Gating: non-keyframe VCL NAL on the gated channel -> dropped\n(FU-A/FU continuation fragments of a non-IDR slice also dropped)
+    Tracking --> Gating: SETUP response for the video track<br/>(Transport: interleaved=N-M captured)
+    Gating --> Open: IDR/IRAP NAL observed in a video RTP packet<br/>(single, or inside STAP-A/AP aggregate)
+    Gating --> Open: KEYFRAME_GATE_TIMEOUT_MS (4s) elapsed<br/>(fail-open)
+    Gating --> Gating: non-keyframe VCL NAL on the gated channel -> dropped<br/>(FU-A/FU continuation fragments of a non-IDR slice also dropped)
     Open --> Open: all further packets forwarded unmodified
 ```
+
+**How to read it.** Think of a gate in front of the video. It starts as "Unknown" because the bridge does not know
+the codec yet. For H.264 and H.265 it closes ("Gating") when the player asks for the video track, and packets that
+only describe changes are thrown away. It opens when a complete picture arrives, or after 4 seconds at the latest, and
+never closes again. Sound is never held back. For other codecs there is no gate.
 
 NAL classification (`keyframeGate.ts`) operates on RFC 6184 (H.264) / RFC 7798 (H.265) payload structures read
 directly off the RTP payload (after skipping the 12-byte+ RTP fixed header, CSRC list, and optional extension):
@@ -263,10 +314,15 @@ exact scheme whenever a challenge omits `qop`/`algorithm`/`opaque`, so no player
 it.
 
 ```
-HA1 = MD5(username:REALM:password)
-HA2 = MD5(method:uri)
-response = MD5(HA1:nonce:HA2)
+HA1 = H(username:REALM:password)
+HA2 = H(method:uri)
+response = H(HA1:nonce:HA2)
 ```
+
+`H` is MD5 by default, or SHA-256 when the session was created with `digestAlgorithm: 'SHA-256'`. In that case the
+challenge also carries an unquoted `algorithm=SHA-256`. In plain words: the server sends a random number (the
+`nonce`), the player mixes it with the password and sends back only the result. The server does the same calculation
+and compares. The password itself never travels over the connection.
 
 `REALM` is a fixed string (`rtsp-ws-youtube`) baked into both challenge and verification — it need not match any
 real device realm since credentials are session-scoped, not device-scoped.
@@ -308,14 +364,88 @@ graph TD
     BR --> FR
     BR --> KG
     TS --> CC
+    TS --> SS
 ```
+
+**How to read it.** Each box is a source file and an arrow means "uses". `index.ts` starts everything. The three
+files in `api/` answer web requests, the files in `services/` do the work, and the files in `rtspOverWebSocket/` talk
+to the player. `config.ts` is not connected because almost every file reads its settings.
+
+**Data classes.** The server is written with functions, not classes, but these are the records it passes around:
+
+```mermaid
+classDiagram
+    class CreateSessionRequest {
+        youtubeUrl
+        resolutionHeight
+        videoCodec
+        audioCodec
+        audioBitrateKbps
+        username
+        password
+        bFrames
+        digestAlgorithm
+    }
+    class Session {
+        id
+        channel
+        status
+        probe
+        mediaMtxPath
+        createdAt
+        error
+    }
+    class PublicSession {
+        isRunning
+        no password
+    }
+    class YoutubeProbeResult {
+        title
+        durationSec
+        maxHeight
+        availableResolutions
+    }
+    class RunningTranscode {
+        ytDlp process
+        ffmpeg process
+    }
+    Session *-- CreateSessionRequest : request
+    Session ..> YoutubeProbeResult : keeps a summary
+    PublicSession ..> Session : copy for the browser
+    RunningTranscode .. Session : same id
+```
+
+**How to read it.** `CreateSessionRequest` is what the Start button sends. `Session` is the server's own note about
+it and contains the request. `PublicSession` is the copy that is sent to the browser, with the password removed.
+`RunningTranscode` holds the two running programs, so that the server can stop them. `status` is one of the four
+values in §1.1.
+
+**Call stack of the Start button** (`POST /api/sessions`):
+
+```mermaid
+flowchart TD
+    A["router.post('/')<br/>sessionRoutes.ts"] --> B["validateCreateRequest()<br/>wrong input: 400"]
+    B --> C["sessionStore.findByChannel()<br/>channel busy: 409"]
+    C --> D["getVideoEncoder() + getAudioEncoder()<br/>codec not possible: 422"]
+    D --> E["probeYoutubeVideo() → yt-dlp -j<br/>video not readable: 502"]
+    E --> F["sessionStore.createSession()"]
+    F --> G["answer 201, status: starting"]
+    G --> H["startTranscode()"]
+    H --> I["buildYtDlpArgs() and buildFfmpegArgs()"]
+    I --> J["spawn(yt-dlp), spawn(ffmpeg)<br/>connected by a pipe"]
+    J -. "first 'frame=' line" .-> K["sessionStore.updateStatus('live')"]
+```
+
+**How to read it.** The steps run from top to bottom. Each of the first four can end the request early with the error
+number shown in its box. The browser gets its answer in the middle (`201`), before the conversion starts, which is why
+it has to ask for the status afterwards. The dotted arrow is an event that comes later from `ffmpeg`.
 
 ## 2. Player design
 
 ### 2.1 Custom element construction and attribute wiring
 
 `RTSPOverWebSocket` (extends `HTMLElement`) builds a single `info: StreamPlayerInfo` object at construction time —
-`{ device, media, callback }` — that is threaded through to `StreamPlayer`/`StreamManager` unchanged on every
+`{ device, media, callback }` — that is threaded through to `StreamPlayer` unchanged on every
 control call. Attribute changes (`attributeChangedCallback`) update both a private backing field (`_hostname`,
 `_channel`, ...) and the corresponding slot in `info.device`/`info.media`, then `dispatch()` a `change*` event —
 but deliberately do **not** trigger a re-render themselves (a preserved legacy behavior: only `connectedCallback`
@@ -328,34 +458,45 @@ control call would be depending on behavior the legacy library never provided ei
 ```mermaid
 graph TD
     CE["RTSPOverWebSocket<br/>(custom element)"]
-    SM["StreamManager<br/>module-level singleton registry of StreamPlayers by id"]
+    LH["legacyHostInterface<br/>(legacy host app only)"]
+    SM["StreamManager<br/>registry of StreamPlayers by id"]
     SP["StreamPlayer<br/>per-channel orchestration: RtspClient + MediaRouter + renderers"]
     RC["RtspClient<br/>RTSP-over-WebSocket signaling"]
-    MR["MediaRouter<br/>routes demuxed RTP by payload type to a session"]
+    MR["MediaRouter<br/>sends finished frames to the right output"]
+    RT["RtpClient<br/>one session per track, packets to frames"]
     CP["CanvasTagPlayer / VideoTagPlayer<br/>rendering backend"]
-    AP["AudioPlayerGxx<br/>audio decode+playback"]
+    AP["AudioPlayerGxx<br/>audio decode+playback (canvas mode)"]
     TK["Talk<br/>two-way audio"]
     BP["BackupProvider<br/>local AVI/ZIP recording"]
 
-    CE -->|"initStreamPlayer/controlPlayer/controlWorker via info"| SM
-    SM -->|"lookup by playerId (element id or channelId)"| SP
-    SP --> RC
+    CE -->|"new StreamPlayer(), control(), controlWorker()"| SP
+    LH --> SM -->|"lookup by playerId"| SP
+    SP --> RC --> RT
+    SP --> RT
     SP --> MR
+    RT --> MR
     MR --> CP
     MR --> AP
-    SP --> TK
-    SP --> BP
+    MR --> TK
+    MR --> BP
 ```
+
+**How to read it.** An arrow means "uses or creates". The tag at the top gives its orders to exactly one
+`StreamPlayer`. That one creates the network part (`RtspClient`), the part that rebuilds frames (`RtpClient`) and the
+distributor (`MediaRouter`). The distributor then uses the screen, the speaker, the microphone and the recorder. It
+gets them from `StreamPlayer` through factory functions, so it never has to know the concrete classes. The branch on
+the side is only for an old host application.
 
 `StreamManager` is a quasi-singleton: `playerContainer`/`currentPlayer` live at module scope (outside the class),
 matching the legacy IIFE's closure-scoped state — so every `new StreamManager()` instance shares the same
-player registry. `computeId()` looks a player up by `media.element` (the host element's `id` attribute) if
-present, else by `device.channelId` — this is how multiple `<rtsp-over-websocket>` elements on one page stay
-correctly routed to independent `StreamPlayer` instances.
+player registry. **The custom element does not use it**: `RTSPOverWebSocket.play()` creates its own `StreamPlayer`, and
+only `legacyHostInterface` goes through the registry. `computeId()` looks a player up by `media.element` (the host element's `id` attribute) if
+present, else by `device.channelId`. Several `<rtsp-over-websocket>` elements on one page stay independent for a
+simpler reason: each has its own `StreamPlayer` in its `player` field.
 
 ### 2.3 Play-state and play-type model
 
-Two independent enums drive playback (`custom/RTSPOverWebSocketTypes.ts`):
+Two independent enums drive playback (`elements/RTSPOverWebSocketTypes.ts`):
 
 - `RTSPOverWebSocketPlayType`: `LIVE` / `PLAYBACK` / `BACKUP` / `INSTANTPLAYBACK` — *what kind* of session this is.
 - `RTSPOverWebSocketPlayState`: `STOPPED` / `PLAYING` / `PAUSED` / `STEP` — *what the current session is doing*.
@@ -378,13 +519,16 @@ interoperate without either side needing session/nonce-count bookkeeping.
 
 ```mermaid
 graph TD
-    Base["RTSPOverWebSocketBaseError\n(abstract; channel, element, errorCode, place)"]
+    Base["RTSPOverWebSocketBaseError<br/>(abstract; channel, element, errorCode, place)"]
     Base --> Generic["RTSPOverWebSocketError"]
     Base --> Auth["AuthError"]
     Base --> Rtcp["RTCPError"]
     Base --> Rtsp["RTSPError"]
     Base --> Sunapi["SunapiError"]
 ```
+
+**How to read it.** An arrow points from the general error to its special kinds. Code that only wants to know
+"did the player report an error?" can check for the top one.
 
 All five constructors accept only the options-object form (`{ message, channelId, elementId, errorCode, place }`)
 — the legacy variadic `(template, ...args)` calling form was audited across the whole codebase and found unused,
@@ -427,6 +571,10 @@ sequenceDiagram
     Parse-->>CE: OnvifVideoAnalyticsFrame | null
     CE->>Overlay: render(frame, videoIntrinsicSize, renderedBoxRect)
 ```
+
+**How to read it.** The camera can send a text message next to the video that says "a person is here". The tag first
+passes the message on to your page, as before. Then it reads the positions out of it and gives them to `OnvifOverlay`,
+which draws the boxes on top of the video.
 
 **Coordinate mapping.** A `tt:Object`'s `tt:Shape/tt:BoundingBox`/`tt:CenterOfGravity` coordinates
 go through one step before becoming an on-screen pixel rect (a real device capture disproved an
@@ -504,7 +652,7 @@ re-toggle the "ONVIF Event" switch — the moment controls are turned back off.
 **Toggle component.** `src/player/components/ui/switch/Switch.ts` (`createSwitch(options)`) is a
 new, standalone, reusable factory — not markup progressively enhanced in place, since this
 element's context menu (unlike a page with static HTML) is built imperatively from scratch
-(`refreshContextMenu()`/menu-construction code, §2.2). It owns its own DOM construction (track +
+(in `contextmenuDiv()`). It owns its own DOM construction (track +
 thumb) and returns a `{ element, getValue, setValue, destroy }` controller; the existing hand-rolled
 Audio mute toggle in `RTSPOverWebSocket.ts` is left as-is (a pre-existing, working, narrower-scoped
 control) — migrating it onto this new shared component is a possible follow-up, not part of this

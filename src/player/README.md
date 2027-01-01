@@ -10,6 +10,10 @@ RFC/standard each class implements, and detailed cross-component data flow — s
 [docs/player/](../../docs/player/README.md), which expands every class summarized below into its
 own dedicated section.
 
+**How to read the diagrams.** Each box is a class. A plain arrow (`-->`) means "creates or uses", a dotted arrow
+(`..>`) means "uses without knowing the exact class", and a hollow triangle (`<|--`) means "is a kind of". If you are
+new to the code, read the beginner section of [docs/player/README.md](../../docs/player/README.md) first.
+
 Diagrams are grouped by directory/subsystem rather than as one giant graph, since a single
 diagram for ~100+ classes would not be readable. Only classes are shown (not every exported
 interface/type) unless an interface is central to a pattern (e.g. `BufferState`).
@@ -26,7 +30,9 @@ listen/              Audio decoding + playback (AudioDecoder / AudioPlayer hiera
 talk/                 Two-way audio (talk-back) encoder session
 backup/              Client-side backup/export orchestration
 worker/              Web Worker–side counterparts (backup muxing, decoding, transcoding, mjpeg)
+components/ui/       On-screen UI parts (ONVIF overlay, toggle switch)
 exceptions/          Error class hierarchy
+vendor/              Third-party code (MP4 writer, zip, ffmpeg-derived decoders)
 util/                Stand-alone utility classes (no significant inheritance)
 react/               React wrapper around the custom element
 legacyHostInterface/ Type-only shims describing the legacy host's API surface
@@ -61,11 +67,12 @@ classDiagram
 
     RTSPOverWebSocket --> StreamPlayer : creates/controls
     RTSPOverWebSocket --> SunapiManager : creates
-    StreamManager --> StreamPlayer : creates/looks up (unused by RTSPOverWebSocket today)
+    StreamManager --> StreamPlayer : creates/looks up (legacyHostInterface only)
     StreamPlayer --> RtspClient : creates
     StreamPlayer --> RtpClient : creates
     StreamPlayer --> MediaRouter : creates
     StreamPlayer --> MetaDataParser : creates
+    RtspClient --> RtpClient : hands RTP packets to
     StreamPlayer --> CanvasTagPlayer : creates (canvas mode)
     StreamPlayer --> VideoTagPlayer : creates (video-tag mode)
     StreamPlayer --> AudioPlayerGxx : creates
@@ -194,7 +201,7 @@ classDiagram
     class RtspStatusCode
     class WebsocketStatusCode
 
-    RtspClientManagerImpl --> RtspClient : creates/tracks (per-channel registry)
+    RtspClientManagerImpl --> RtspClient : creates/tracks (flat list, no callers today)
     RtspClient --> Transport : creates
     RtspClient --> DigestGenerator : uses
     RtspClient ..> RtspStatusCode : uses (status lookup)
@@ -207,7 +214,8 @@ classDiagram
 ```
 
 `RtspClientManagerImpl` is the un-exported class behind the singleton exported from
-`RtspClientManager.ts` (`export const RtspClientManager = new RtspClientManagerImpl()`).
+`RtspClientManager.ts`; get it with `RtspClientManager.getInstance()`, which creates it on first use. Nothing in
+`src/player` calls it: `StreamPlayer` creates its own `RtspClient`.
 
 `SunapiRestClient` runs inside `worker/sunapi/sunapiRequestTask.ts`'s worker rather than being
 constructed by `SunapiClient` directly — see §7.

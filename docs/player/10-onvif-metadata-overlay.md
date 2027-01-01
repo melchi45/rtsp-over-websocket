@@ -45,6 +45,7 @@ toggle-switch UI component it's shown/hidden with.*
 | 2026-09-04 | `OnvifOverlay` rendering surface changed from SVG (`<rect>`/`<text>`) to plain positioned `<div>`s, per explicit user request — see its Structure/Method Analysis/RFC References sections below |
 | 2026-09-04 | Bug fix: `RTSPOverWebSocket` now caches the last-parsed frame (`onvifLastFrame`) and calls a shared `renderOnvifOverlay()` from three trigger points instead of only from `onRTSPOverWebSocketMeta` — see `OnvifOverlay`'s Call Stack section below |
 | 2026-09-04 | Initial version — implements SRS §4.10 (REQ-PLY-110 through REQ-PLY-116), DESIGN §2.7 |
+| 2027-01-01 | Fixed a diagram that did not render (a `;` or `{}` inside a Mermaid label). |
 
 ---
 
@@ -1044,6 +1045,6 @@ toggle.
 classDiagram
     class RTSPOverWebSocket
     class SwitchController { +element +getValue() +setValue() +destroy() }
-    RTSPOverWebSocket --> SwitchController : createSwitch({initialValue: false, onChange})
+    RTSPOverWebSocket --> SwitchController : createSwitch(initialValue, onChange)
     RTSPOverWebSocket ..> OnvifOverlay : onChange calls setVisible(value)
 ```
