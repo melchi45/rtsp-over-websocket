@@ -88,7 +88,7 @@ describe('REQ-PLY-176: keyboard and screen reader', () => {
     expect(items.length).toBeGreaterThan(25);
     for (const row of items) {
       expect(row.getAttribute('aria-label') ?? row.textContent!.trim()).not.toBe('');
-      expect(row.hasAttribute('aria-checked') || row.hasAttribute('aria-expanded') || row.dataset.text === 'FullScreen', row.textContent!).toBe(true);
+      expect(row.hasAttribute('aria-checked') || row.hasAttribute('aria-expanded') || ['FullScreen', 'Save diagnostics'].includes(row.dataset.text!), row.textContent!).toBe(true);
       expect(row.tabIndex).toBe(-1);
     }
   });

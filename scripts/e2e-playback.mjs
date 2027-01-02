@@ -99,6 +99,36 @@ try {
 
   assert.deepEqual(await page.evaluate(() => window.errors), []);
   await page.evaluate(() => window.group.stop());
+
+  // Data comes, but no picture: the player starts the stream again, and its report says so without secrets.
+  await page.evaluate(() => {
+    const [player] = window.players;
+    player.username = 'secret-user';
+    player.password = 'secret-password';
+    player.stallTimeout = 4;
+    window.seen = [];
+    player.observe((event) => { if (['stalled', 'reconnecting'].includes(event.type)) window.seen.push(event.type); });
+    player.playSpeed = 1;
+    player.play();
+  });
+  await sleep(6000);
+  assert.deepEqual(await page.evaluate(() => window.seen), [], 'nothing is wrong yet');
+  requests.control.freezeUntil = Date.now();
+  await page.waitForFunction(() => window.seen.join() === 'stalled,reconnecting', null, { timeout: 12000 }).catch(async (error) => {
+    console.error(JSON.stringify(await page.evaluate(() => [window.seen, window.players[0].getDiagnostics()]), null, 1));
+    throw error;
+  });
+  await sleep(7000);
+  const report = await page.evaluate(() => window.players[0].getDiagnostics());
+  if (process.env.E2E_VERBOSE) console.log(JSON.stringify(report, null, 1));
+  assert.equal(await page.evaluate(() => window.seen.length), 2, 'it plays again');
+  assert.ok(report.now.secondsSincePicture < 2 && report.samples.at(-1).fps > 5 && report.samples.at(-1).kbps > 0, JSON.stringify([report.now, report.samples]));
+  assert.ok(report.counts.stalled === 1 && report.events.some(({ type, sdp }) => type === 'rtsp' && sdp?.some((line) => line.includes('H264'))));
+  assert.doesNotMatch(JSON.stringify(report), /secret|127\.0\.0\.1/);
+  const [download] = await Promise.all([page.waitForEvent('download'), page.evaluate(() => window.players[0].saveDiagnostics('report.json'))]);
+  assert.equal(JSON.parse(fs.readFileSync(await download.path(), 'utf8')).format, 1);
+  await page.evaluate(() => window.players[0].stop());
+  console.log('ok - a stalled picture starts again; the report has it, without secrets');
 } finally {
   await browser.close();
   server.close();

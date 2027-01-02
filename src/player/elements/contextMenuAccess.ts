@@ -23,7 +23,7 @@ export function prepareMenu(menu: HTMLElement, options: HTMLElement): void {
   for (const row of options.querySelectorAll<HTMLElement>('.menu-option:not(.submenu-trigger):not(.audio-volume-row), .submenu-trigger-header, .audio-volume-level')) {
     const isHeader = row.classList.contains('submenu-trigger-header');
     const isChoice = row.matches('.dewarp-mode-row, .audio-volume-level');
-    const isAction = isHeader || row.dataset.text === 'FullScreen';
+    const isAction = isHeader || ['FullScreen', 'Save diagnostics'].includes(row.dataset.text ?? '');
     row.setAttribute('role', isAction ? 'menuitem' : isChoice ? 'menuitemradio' : 'menuitemcheckbox');
     row.tabIndex = -1;
   }

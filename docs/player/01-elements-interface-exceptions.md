@@ -77,6 +77,7 @@
 | 2027-01-01 | Added "Recording": `startRecording()`, `startEventRecording()`, `setPictureCallback()` (REQ-PLY-165 to 168); 41 events |
 | 2027-01-01 | Added `videoDecoder`, `targetLatency`, `suspendWhenHidden`, `setAutoProfile()` (REQ-PLY-169 to 172); 43 events |
 | 2027-01-02 | Context menu: language of the page, keyboard, roles; name and announcements of the player |
+| 2027-01-02 | Diagnostics, stalled picture, `multipleListeners` (REQ-PLY-179 to 181); 44 events |
 
 ---
 
@@ -1565,7 +1566,7 @@ event-forwarding contract between `Player.tsx` and its consumers, at the user's 
   shared `RTSPOverWebSocketEventBase { channelId?, elementId? }` (the two fields `dispatch()` itself
   always adds when available).
 - `RTSPOverWebSocketEventListeners` — one optional callback per event `RTSPOverWebSocket.ts` can
-  dispatch, **36 in total**. The element dispatches 43 event names; `changefisheyedewarp`,
+  dispatch, **36 in total**. The element dispatches 44 event names; `stalled`, `changefisheyedewarp`,
   `earlyfiredetectionshow` and `motiondetectionshow` were added later and have no `onXxx` here, so a
   React page must use `addEventListener()` for them. The 34 ( `onError`, `onMeta`, `onResize`, `onStateChange`, `onTimestamp`,
   `onCapture`, `onStatistics`, `onBackupStateChange`, `onPlayerModeChanged`, `onInstantPlayback`,
@@ -2045,3 +2046,9 @@ The click handler looks at `data-text`, never at the visible text. A new row the
 for the other languages) and, if it is a plain row, its state in `updateContextMenu()`.
 
 Role and name of the player are set through `ElementInternals`, so the page finds no attribute that it did not set.
+
+## Watching the picture
+
+`watchEvent()` sees every event of the element, before the listeners. It gives them to `Diagnostics` and adds up the received bits. While the element plays,
+`watch()` runs once per second. It takes a sample every 5 seconds and asks `StallDetector` whether data comes without a new picture. New pictures are counted from the
+canvas event `rtspframedrawn` and from `getVideoPlaybackQuality()`. The decoder is not asked: what matters is what was shown.

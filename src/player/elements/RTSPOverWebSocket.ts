@@ -4,6 +4,9 @@ import { AuthError } from '../exceptions/AuthError';
 import { SunapiError } from '../exceptions/SunapiError';
 import { fromHex, toHex } from '../util/hex';
 import { drawOverPicture } from '../util/captureOverlay';
+import { Diagnostics } from '../util/diagnostics';
+import { StallDetector } from '../util/stallDetector';
+import { CANVAS_FRAME_DRAWN_EVENT } from '../util/canvasFrameEvent';
 import { translate, type Text } from '../util/language';
 import { handleMenuKey, prepareMenu, updateMenu, visibleItems } from './contextMenuAccess';
 import { shortcutFor, type ShortcutAction } from '../util/shortcuts';
@@ -143,6 +146,12 @@ function loadFfmpegAACDecoder(): Promise<void> {
   }
   return ffmpegAACDecoderLoadPromise;
 }
+
+/** Set by the build (vite.config.ts). */
+declare const __PLAYER_VERSION__: string | undefined;
+
+/** `error` of `reconnecting` after a stalled stream (REQ-PLY-180). */
+const STALLED_ERROR = fromHex('0x0212');
 
 /**
  * Ported from the legacy player's custom-element class, registered here as
@@ -611,6 +620,7 @@ export class RTSPOverWebSocket extends HTMLElement {
 
   constructor() {
     super();
+    super.addEventListener(CANVAS_FRAME_DRAWN_EVENT, () => (this.drawnPictures += 1), true);
 
     this.info = {
       callback: {
@@ -744,7 +754,9 @@ export class RTSPOverWebSocket extends HTMLElement {
       'audioencodermode',
       'shortcuts',
       'reconnectmaxattempts',
-      'reconnectmaxdelay'
+      'reconnectmaxdelay',
+      'stalltimeout',
+      'multiplelisteners'
     ];
   }
 
@@ -929,6 +941,14 @@ export class RTSPOverWebSocket extends HTMLElement {
       }
       case 'shortcuts': {
         this.applyShortcuts(newValue === 'true' || newValue === '');
+        break;
+      }
+      case 'stalltimeout': {
+        this.stallDetector.timeout = this.reconnectSetting(newValue ?? 0) * 1000;
+        break;
+      }
+      case 'multiplelisteners': {
+        this._multipleListeners = newValue === 'true' || newValue === '';
         break;
       }
       case 'reconnectmaxattempts': {
@@ -1144,6 +1164,7 @@ export class RTSPOverWebSocket extends HTMLElement {
 
   connectedCallback(): void {
     this.applyAccessibleName();
+    if (this._readyState === RTSPOverWebSocketPlayState.PLAYING) this.startWatch(); // moved within the page
     if (typeof MutationObserver !== 'undefined') {
       this.languageObserver ??= new MutationObserver(() => this.applyLanguage());
       for (const element of [document.documentElement, this]) this.languageObserver.observe(element, { attributes: true, attributeFilter: ['lang'] });
@@ -1382,6 +1403,7 @@ export class RTSPOverWebSocket extends HTMLElement {
    * to call more than once for the same reason.
    */
   disconnectedCallback(): void {
+    this.endWatch();
     this.languageObserver?.disconnect();
     this.setPictureCallback(null);
     this.setAutoProfile(null);
@@ -2594,6 +2616,134 @@ export class RTSPOverWebSocket extends HTMLElement {
       default:
         this.volume = Math.min(5, Math.max(0, this.volume + (action === 'volumeUp' ? 1 : -1)));
     }
+  }
+
+  private _multipleListeners = false;
+  /** REQ-PLY-181: `addEventListener()` keeps every listener, as everywhere else. Off by default: then only the
+   * first one of each event name, which pages that add theirs before every `play()` rely on. */
+  get multipleListeners(): boolean {
+    return this._multipleListeners;
+  }
+  set multipleListeners(v: boolean) {
+    this.toggleAttribute('multiplelisteners', v);
+  }
+
+  private readonly stallDetector = new StallDetector();
+  /** REQ-PLY-180: starts the stream again when data comes but the picture has not changed for this many
+   * seconds; 0 (default): never. */
+  get stallTimeout(): number {
+    return this.stallDetector.timeout / 1000;
+  }
+  set stallTimeout(seconds: number) {
+    this.setAttribute('stalltimeout', String(seconds));
+  }
+
+  private readonly diagnostics = new Diagnostics(() => [this.password, this.username, this._hostname, this.sessionKey]);
+  private watchTimer: ReturnType<typeof setInterval> | null = null;
+  private drawnPictures = 0;
+  /** Of all connections together; each of them counts from 0. */
+  private receivedBits = 0;
+  private connectionBits = 0;
+  private lastSample = { at: 0, pictures: 0, bits: 0 };
+
+  private watchEvent(event: Event): void {
+    this.diagnostics.onEvent(event);
+    if (event.type === 'statistics') {
+      const { type, totalBits } = (event as CustomEvent<{ statistics: { type?: string; totalBits?: number } }>).detail.statistics;
+      if (type === 'recv' && totalBits !== undefined) {
+        this.receivedBits += totalBits - (totalBits >= this.connectionBits ? this.connectionBits : 0);
+        this.connectionBits = totalBits;
+      }
+    } else if (event.type === 'statechange') {
+      const isPlaying = this._readyState === RTSPOverWebSocketPlayState.PLAYING;
+      if (isPlaying) this.startWatch();
+      else this.endWatch();
+    }
+  }
+  private startWatch(): void {
+    if (this.watchTimer !== null) return;
+    this.stallDetector.reset(performance.now());
+    this.lastSample = { at: performance.now(), pictures: this.shownPictures(), bits: this.receivedBits };
+    this.watchTimer = setInterval(() => this.watch(), 1000);
+  }
+  private endWatch(): void {
+    if (this.watchTimer !== null) clearInterval(this.watchTimer);
+    this.watchTimer = null;
+  }
+  /** A number that grows with every picture, for both renderers. */
+  private shownPictures(): number {
+    const video = this.querySelector('video');
+    return this.drawnPictures + (video?.getVideoPlaybackQuality?.().totalVideoFrames ?? 0);
+  }
+  private watch(): void {
+    if (this._readyState !== RTSPOverWebSocketPlayState.PLAYING) {
+      this.endWatch();
+      return;
+    }
+    const now = performance.now();
+    const video = this.querySelector('video');
+    const pictures = this.shownPictures();
+    if (now - this.lastSample.at >= 4900) {
+      const seconds = (now - this.lastSample.at) / 1000;
+      const buffered = video !== null && video.buffered.length > 0 ? video.buffered.end(video.buffered.length - 1) - video.currentTime : undefined;
+      this.diagnostics.addSample({
+        kbps: Math.round((this.receivedBits - this.lastSample.bits) / seconds / 1000),
+        // A new <video> counts from 0.
+        fps: Math.round((Math.max(0, pictures - this.lastSample.pictures) / seconds) * 10) / 10,
+        ...(buffered === undefined ? {} : { buffered: Math.round(buffered * 100) / 100, dropped: video?.getVideoPlaybackQuality?.().droppedVideoFrames })
+      });
+      this.lastSample = { at: now, pictures, bits: this.receivedBits };
+    }
+    // A hidden page shows nothing, and a <video> the browser does not let start (sound without a click) is no fault of the stream.
+    if (document.hidden || (video !== null && video.readyState > 0 && video.paused)) {
+      this.stallDetector.reset(now);
+      return;
+    }
+    if (!this.stallDetector.check(now, pictures, this.receivedBits)) return;
+    this.dispatch('stalled', { seconds: Math.round(this.stallDetector.age(now) / 1000) });
+    // A listener may have stopped it.
+    if (this._readyState !== RTSPOverWebSocketPlayState.PLAYING) return;
+    try {
+      this.info.device.retry = true;
+      this._withErrorStop = true;
+      this.stop();
+    } catch (error) {
+      console.error('RTSPOverWebSocket: stop of a stalled stream', error);
+    }
+    this.reconnect(STALLED_ERROR);
+  }
+
+  /** REQ-PLY-179: what happened so far, without addresses, names, passwords and pictures. */
+  getDiagnostics(): Record<string, unknown> {
+    const video = this.querySelector('video');
+    const canvas = this.querySelector('canvas');
+    const box = this.getBoundingClientRect();
+    return {
+      format: 1,
+      made: new Date().toISOString(),
+      player: typeof __PLAYER_VERSION__ === 'string' ? __PLAYER_VERSION__ : 'development',
+      browser: {
+        userAgent: navigator.userAgent, cores: navigator.hardwareConcurrency, secureContext: window.isSecureContext, pageHidden: document.hidden,
+        webCodecs: 'VideoDecoder' in window, mediaSource: 'MediaSource' in window || 'ManagedMediaSource' in window
+      },
+      settings: {
+        device: this._deviceType, mode: this.mode, channel: this.channel, profile: this.getAttribute('profile'), type: this.type, codec: this.codec, secure: this.https,
+        videoDecoder: this.videoDecoder, targetLatency: this.targetLatency, stallTimeout: this.stallTimeout, reconnectMaxAttempts: this.reconnectMaxAttempts, reconnectMaxDelay: this.reconnectMaxDelay
+      },
+      now: {
+        readyState: this.readyState, width: Math.round(box.width), height: Math.round(box.height), renderer: video !== null ? 'video' : canvas !== null ? 'canvas' : null,
+        picture: video !== null ? [video.videoWidth, video.videoHeight] : canvas !== null ? [canvas.width, canvas.height] : null,
+        mediaError: video?.error?.message, pictures: this.shownPictures(), secondsSincePicture: this.watchTimer === null ? null : Math.round(this.stallDetector.age(performance.now()) / 1000)
+      },
+      ...this.diagnostics.report
+    };
+  }
+
+  /** REQ-PLY-179: the same as a file. */
+  saveDiagnostics(filename = `player-diagnostics-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`): void {
+    const url = URL.createObjectURL(new Blob([JSON.stringify(this.getDiagnostics(), null, 1)], { type: 'application/json' }));
+    Object.assign(document.createElement('a'), { href: url, download: filename }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
   }
 
   /** REQ-PLY-157: how often to connect again after a lost stream; 0 (default): without limit. */
@@ -4770,7 +4920,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       this.menuOptionElement = document.createElement('div');
       this.menuOptionElement.setAttribute('class', 'menu-options');
 
-      for (const label of ['Statistics', 'Network State', 'FullScreen', 'Controls', 'Channel', 'Minimap', 'Show bestshot']) {
+      for (const label of ['Statistics', 'Network State', 'FullScreen', 'Controls', 'Channel', 'Minimap', 'Show bestshot', 'Save diagnostics']) {
         const subMenuOptionElement = document.createElement('div');
         subMenuOptionElement.setAttribute('class', 'menu-option button');
         subMenuOptionElement.innerHTML = label;
@@ -5422,6 +5572,10 @@ export class RTSPOverWebSocket extends HTMLElement {
           this.toggleFullScreen(this);
         }
 
+        if (label === 'save diagnostics') {
+          this.saveDiagnostics();
+        }
+
         // Toggle switch/level buttons are nested elements (track+thumb,
         // per-level spans), so the click target is never the row itself —
         // matched via closest()/data-* rather than the flat innerHTML
@@ -5619,7 +5773,7 @@ export class RTSPOverWebSocket extends HTMLElement {
     }
 
     for (const [, value] of this.listeners) {
-      if (value.type === type) {
+      if (value.type === type && (!this._multipleListeners || value.listener === listener)) {
         return;
       }
     }
@@ -5659,6 +5813,7 @@ export class RTSPOverWebSocket extends HTMLElement {
       }
       key(event);
     }
+    this.watchEvent(event);
     for (const observer of [...this.observers]) {
       try {
         observer(event);
@@ -6907,6 +7062,7 @@ export class RTSPOverWebSocket extends HTMLElement {
   // ================= playback control methods =================
 
   play(): void {
+    this.stallDetector.forget();
     this._suspended = false;
     this.cancelReconnect();
     this.reconnectPolicy.reset();

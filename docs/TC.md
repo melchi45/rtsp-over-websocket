@@ -39,6 +39,7 @@
 | 2027-01-02 | Stage 5: TC-SRV-018, 019, 022, 037, 048, 065, 066 |
 | 2027-01-02 | TC-PLY-175, 176 |
 | 2027-01-02 | TC-PLY-177, 178 |
+| 2027-01-02 | TC-PLY-179 to 182 |
 
 ---
 
@@ -267,3 +268,7 @@ Legend: **Auto** = covered by an existing automated test · **Manual** = exercis
 | TC-PLY-176 | REQ-PLY-176 | `RTSPOverWebSocket.access.test.ts`; `npm run test:e2e`: menu with keys, announcements. By hand: axe-core without findings on the open menu. Manual: a real screen reader |
 | TC-PLY-177 | REQ-PLY-177 | `playbackGroup.test.ts`: late, fast, gap, end, pause, seek, backwards, refusal. `npm run test:e2e:playback`: three players in Chrome, one 2.5 s late, one 4 % fast: at most 0.8 s apart. Manual: a real device with several channels and recordings |
 | TC-PLY-178 | REQ-PLY-178 | `RTSPOverWebSocket.observe.test.ts` |
+| TC-PLY-179 | REQ-PLY-179 | `diagnostics.test.ts`: secrets, keep-alive, limits; `npm run test:e2e:playback`: the report of a stalled stream, no secrets, the file |
+| TC-PLY-180 | REQ-PLY-180 | `stallDetector.test.ts`; `npm run test:e2e:playback`: a stream that only sends pieces of a picture starts again and plays |
+| TC-PLY-181 | REQ-PLY-181 | `RTSPOverWebSocket.observe.test.ts` |
+| TC-PLY-182 | M-39 | `node scripts/soak.mjs 60`, by hand before a release with changes in decoding or buffers: heap, process, delay, pictures, elements |

@@ -17,3 +17,16 @@ it('REQ-PLY-178: observe() hears events besides the one listener of addEventList
   expect(error).toHaveBeenCalledTimes(1);
   error.mockRestore();
 });
+
+it('REQ-PLY-181: multipleListeners keeps every listener, each once', () => {
+  const el = new RTSPOverWebSocket();
+  const [first, second] = [vi.fn(), vi.fn()];
+  el.setAttribute('multiplelisteners', '');
+  expect(el.multipleListeners).toBe(true);
+  for (const listener of [first, second, first]) el.addEventListener('timestamp', listener);
+  el.dispatchEvent(new CustomEvent('timestamp'));
+  el.removeEventListener('timestamp', first);
+  el.dispatchEvent(new CustomEvent('timestamp'));
+  expect([first, second].map((listener) => listener.mock.calls.length)).toEqual([1, 2]);
+  expect(new RTSPOverWebSocket().multipleListeners).toBe(false);
+});

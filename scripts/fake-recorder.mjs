@@ -34,6 +34,8 @@ const parseClock = (text) => {
 /** `channels`: for each channel `{ delay, pace }`: ms until the first picture, and how fast it is sent (1: as it should be). */
 export function startFakeRecorder(server, channels) {
   const gop = makeGop();
+  /** Connections opened before `freezeUntil` send data that never becomes a picture. */
+  const control = { freezeUntil: 0 };
   const requests = [];
   const sockets = new WebSocketServer({ server });
   sockets.on('connection', (ws) => {
@@ -46,6 +48,7 @@ export function startFakeRecorder(server, channels) {
     let timer = null;
     let start = null;
     let due = 0;
+    const openedAt = Date.now();
 
     const sendPicture = () => {
       const nals = gop[picture % GOP];
@@ -72,7 +75,10 @@ export function startFakeRecorder(server, channels) {
           header.writeUInt16BE(sequence++ & 0xffff, 6);
           header.writeUInt32BE(rtpTime >>> 0, 8);
           header.writeUInt32BE(channel + 1, 12);
-          ws.send(Buffer.concat([header, extension, piece]));
+          // Frozen: middle pieces of a picture that never begins and never ends.
+          const isFrozen = openedAt < control.freezeUntil;
+          if (isFrozen) header[5] = 96;
+          ws.send(Buffer.concat([header, extension, isFrozen ? Buffer.concat([Buffer.from([0x7c, 0x01]), Buffer.alloc(piece.length)]).subarray(0, piece.length) : piece]));
         });
       });
       picture++;
@@ -125,5 +131,5 @@ export function startFakeRecorder(server, channels) {
       }
     });
   });
-  return requests;
+  return Object.assign(requests, { control });
 }
