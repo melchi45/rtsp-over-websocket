@@ -662,6 +662,15 @@ as an object. It is always recorded, in memory only.
 The file has **no** addresses, user names, passwords, session keys, pictures or event data. The text of an error comes from elsewhere; known secrets are taken out of
 it, but read the file before you publish it.
 
+### How fast it starts, and how many channels
+
+From the first key frame to the first picture the player needs about 0.1 s. Before that it waits for the key frame, on average half of the distance between two. To start
+faster, set a shorter distance in the camera (GOP length), for example one second.
+
+For many channels use `type="video"`. On a computer with two processor cores and **no** graphics card, 16 channels of 640×360 with 30 pictures per second took one core with
+`<video>`, all pictures shown; with a canvas, 4 channels were complete, 9 had 23 and 16 had 13 pictures per second. With a graphics card expect more. Measure yours with
+`scripts/bench.mjs`.
+
 ### When the picture stands still
 
 `el.stallTimeout = 10` (attribute `stalltimeout`, seconds; default 0: off) starts the stream again when data still comes but no new picture was shown for that time. The
@@ -1068,6 +1077,7 @@ npm run test:player:watch   # vitest watch mode
 npm run test:server         # vitest run (src/server)
 npm run test:e2e:playback   # several channels together, from a stand-in recorder, in Chrome
 node scripts/soak.mjs 60       # plays for 60 minutes from a running demo server: does memory or delay grow?
+node scripts/bench.mjs         # processor, memory, pictures with 1 to 16 channels, and the time until the first picture
 npm run test:scripts        # the start scripts (node --test)
 npm run test:e2e            # real server + built player in Chrome; needs ffmpeg, MediaMTX, Chrome, and both builds
 ```

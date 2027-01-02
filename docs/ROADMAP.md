@@ -11,6 +11,7 @@ entry this document supersedes as the canonical list.*
 
 | Date | Change |
 | --- | --- |
+| 2027-01-02 | Stage 8: M-41, M-43, M-44 done, M-42 begun |
 | 2027-01-02 | Added stages 7 to 10 (M-37 to M-51). Stage 7 done |
 | 2027-01-02 | Stage 6: M-34 done |
 | 2027-01-02 | Stage 6: M-35 and M-36 done |
@@ -143,10 +144,10 @@ M-1 belongs here.
 
 | ID | Area | Milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
-| M-41 | Player | Load rarely used parts (dewarp, backup, recording) only when needed | Planned | The player is one file of 2.2 MB, with all of them in it. |
-| M-42 | Player | Divide `RTSPOverWebSocket.ts` (over 9,000 lines) | Planned | Menu, event overlay, playback control. |
-| M-43 | Player | Measure 4, 9 and 16 channels, and compare versions | Planned | CPU, memory, pictures per second. |
-| M-44 | Player | Less time until the first picture | Planned | Measure first. |
+| M-41 | Player | A smaller player | Done | 2.20 MB → 0.83 MB (384 → 200 kB compressed), as one file as before. Not divided: `wisenet-camera-discovery` copies a fixed list of files, and new ones would be missing there. |
+| M-42 | Player | Divide `RTSPOverWebSocket.ts` | In progress | Done: `statisticsPanel.ts`, `rtspUrl.ts`; compared with 1.1.34 over 6000 settings. Left: the menu (`contextmenuDiv()`), attributes, `src`. |
+| M-43 | Player | Measure 4, 9 and 16 channels, and compare versions | Done | `scripts/bench.mjs`. Not part of CI: the numbers depend on the computer. |
+| M-44 | Player | Less time until the first picture | Done | Measured: the player needs 0.05 to 0.11 s, the rest is waiting for a key frame. The demo server now sends one each second instead of every two. |
 
 ### Stage 9 — new functions
 

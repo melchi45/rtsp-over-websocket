@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
+import { minifyEsm } from './minifyEsm';
 
 // Separate build for react/index.ts's `Player`/`mountReactPlayer`, run as its
 // own `vite build --config vite.react.config.ts` step (see package.json's
@@ -17,6 +18,7 @@ import { defineConfig } from 'vite';
 // shares that app's own React instance rather than bundling a second one.
 // See vite.config.ts's comment on `npm run build:player:dev` / `mode`.
 export default defineConfig(({ mode }) => ({
+  plugins: [minifyEsm(mode)],
   base: './',
   // React/ReactDOM's own source checks `process.env.NODE_ENV` (e.g. to pick
   // their dev-vs-production internal build, and to gate dev-only warnings)

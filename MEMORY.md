@@ -8099,3 +8099,9 @@ RTSP headers and SDP lines that get in, and everything else stays out. A new eve
 ## The received bits start from 0 with every connection
 
 `recv.total` counts one connection. Whoever adds up or compares over a reconnect has to add the connections together, as `watchEvent()` does.
+
+## Size of the player: one file, no new ones
+
+Chunks loaded on demand would make the first download smaller, but `wisenet-camera-discovery/scripts/build.js` copies the files of `dist/player/` by name, so a new
+file is missing there, and only shows when its function is used. What made the file large was something else: `moment-timezone` with the rules of every time zone (to write one date), all of
+`crypto-js` (for MD5 and SHA-256), and white space, which Vite leaves in an ES library (`minifyEsm.ts`). Import `crypto-js/md5`, never `crypto-js`.

@@ -40,6 +40,7 @@
 | 2027-01-02 | TC-PLY-175, 176 |
 | 2027-01-02 | TC-PLY-177, 178 |
 | 2027-01-02 | TC-PLY-179 to 182 |
+| 2027-01-02 | TC-PLY-183, 184 |
 
 ---
 
@@ -272,3 +273,5 @@ Legend: **Auto** = covered by an existing automated test · **Manual** = exercis
 | TC-PLY-180 | REQ-PLY-180 | `stallDetector.test.ts`; `npm run test:e2e:playback`: a stream that only sends pieces of a picture starts again and plays |
 | TC-PLY-181 | REQ-PLY-181 | `RTSPOverWebSocket.observe.test.ts` |
 | TC-PLY-182 | M-39 | `node scripts/soak.mjs 60`, by hand before a release with changes in decoding or buffers: heap, process, delay, pictures, elements |
+| TC-PLY-183 | M-42 | `rtspUrl.test.ts`: addresses as 1.1.34 made them |
+| TC-PLY-184 | M-43 | `node scripts/bench.mjs`, and with `--player` for the version before, by hand before a release with changes in decoding or drawing |

@@ -1,4 +1,4 @@
-import moment from 'moment-timezone';
+import { localTimeString } from '../../../util/localTime';
 import { VideoPlayer, type VideoPlayerErrorCallback } from '../VideoPlayer';
 import { CircularTypedArrayQueue } from '../../../util/CircularTypedArrayQueue';
 import { Median } from '../../../util/Median';
@@ -3027,15 +3027,6 @@ export class VideoTagPlayer extends VideoPlayer {
     }
   }
 
-  // NOTE: legacy's convertTimeString has an `if (moment) {...} else { manual
-  // pad()-based YYYYMMDDHHmmss formatting }` fallback for when the moment.js
-  // CDN script isn't loaded — moment-timezone is now a real bundled
-  // dependency (always available), so that fallback (and the `pad()` helper
-  // it alone used) is unreachable here and has been dropped.
-  private convertTimeString(seconds: number): string {
-    return moment(seconds * 1000).format('YYYYMMDDHHmmss');
-  }
-
   private checkPlaybackEnd(streamTimeStamp: TimestampData): void {
     if (
       this.receiveTimeStamp.timestamp === streamTimeStamp.timestamp ||
@@ -3048,7 +3039,7 @@ export class VideoTagPlayer extends VideoPlayer {
     }
 
     const seconds = (streamTimeStamp.timestamp as number) + streamTimeStamp.timezone * 60;
-    const timeString = this.convertTimeString(seconds);
+    const timeString = localTimeString(seconds);
 
     if (timeString >= (this.requestTime.endTime as string)) {
       setTimeout(() => {
