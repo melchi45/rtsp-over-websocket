@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
+import { minifyEsm } from './minifyEsm';
 
 // Library build for the RTSP-over-WebSocket player.
 // Produces two artifacts:
@@ -37,6 +38,7 @@ export default defineConfig(({ mode }) => ({
   // any other subpath. `'./'` makes Vite emit paths relative to the
   // currently-executing script (`document.currentScript.src` in the IIFE
   // build, `import.meta.url` in the ESM build) instead.
+  plugins: [minifyEsm(mode)],
   base: './',
   define: { __PLAYER_VERSION__: JSON.stringify(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version) },
   // vendor/runtime/ (ffmpeg.js/.wasm, ffmpegAAC.transcoder.js/.wasm,

@@ -60,18 +60,18 @@ function videoEncoderArgs(codec: VideoCodec, encoder: string, height: number, bF
       // SPS/PPS out-of-band via SDP sprop-parameter-sets, which this player's H264Session never reads — matching
       // real IP camera encoders (which normally repeat parameter sets in-band) is what the player actually expects.
       //
-      // force_key_frames forces a keyframe every 2s of output regardless of scene-cut detection — libx264's default
+      // force_key_frames forces a keyframe every second of output (REQ-SRV-038) regardless of scene-cut detection — libx264's default
       // adaptive GOP sizing was observed producing keyframes over 5s apart on low-motion source video, longer than
       // the bridge's keyframe-gate timeout (KEYFRAME_GATE_TIMEOUT_MS), so a viewer joining mid-GOP could receive
       // non-keyframe slices with no cached SPS/PPS and fail to decode ("SPS payload is not available").
       return [
         '-c:v', encoder, '-preset', 'veryfast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p',
-        '-x264-params', `repeat-headers=1${bFramesArg}`, '-force_key_frames', 'expr:gte(t,n_forced*2)', ...scale
+        '-x264-params', `repeat-headers=1${bFramesArg}`, '-force_key_frames', 'expr:gte(t,n_forced*1)', ...scale
       ];
     case 'H265':
       return [
         '-c:v', encoder, '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
-        '-x265-params', `repeat-headers=1${bFramesArg}`, '-force_key_frames', 'expr:gte(t,n_forced*2)', ...scale
+        '-x265-params', `repeat-headers=1${bFramesArg}`, '-force_key_frames', 'expr:gte(t,n_forced*1)', ...scale
       ];
     // force_key_frames (VP8/VP9/AV1): same rationale as H264/H265 above, confirmed empirically —
     // without it, libvpx/libaom's default GOP sizing on this source produced *zero* keyframes in
@@ -87,10 +87,10 @@ function videoEncoderArgs(codec: VideoCodec, encoder: string, height: number, bF
     // Without this flag: "Packetizing AV1 is experimental ... Could not write header ... Experimental feature".
     case 'AV1':
       return encoder === 'libsvtav1'
-        ? ['-c:v', encoder, '-preset', '10', '-pix_fmt', 'yuv420p', '-strict', 'experimental', '-force_key_frames', 'expr:gte(t,n_forced*2)', ...scale]
-        : ['-c:v', encoder, '-cpu-used', '8', '-pix_fmt', 'yuv420p', '-strict', 'experimental', '-force_key_frames', 'expr:gte(t,n_forced*2)', ...scale];
+        ? ['-c:v', encoder, '-preset', '10', '-pix_fmt', 'yuv420p', '-strict', 'experimental', '-force_key_frames', 'expr:gte(t,n_forced*1)', ...scale]
+        : ['-c:v', encoder, '-cpu-used', '8', '-pix_fmt', 'yuv420p', '-strict', 'experimental', '-force_key_frames', 'expr:gte(t,n_forced*1)', ...scale];
     case 'VP8':
-      return ['-c:v', encoder, '-deadline', 'realtime', '-cpu-used', '5', '-force_key_frames', 'expr:gte(t,n_forced*2)', ...scale];
+      return ['-c:v', encoder, '-deadline', 'realtime', '-cpu-used', '5', '-force_key_frames', 'expr:gte(t,n_forced*1)', ...scale];
     case 'VP9':
       // -strict experimental: ffmpeg's RTP/RTSP muxer marks its VP9 payloader (RFC-draft, never
       // finalized as an RFC) experimental and refuses to write the output header without this —
@@ -99,7 +99,7 @@ function videoEncoderArgs(codec: VideoCodec, encoder: string, height: number, bF
       // MediaMTX at all.
       return [
         '-c:v', encoder, '-deadline', 'realtime', '-cpu-used', '5', '-pix_fmt', 'yuv420p', '-strict', 'experimental',
-        '-force_key_frames', 'expr:gte(t,n_forced*2)', ...scale
+        '-force_key_frames', 'expr:gte(t,n_forced*1)', ...scale
       ];
   }
 }

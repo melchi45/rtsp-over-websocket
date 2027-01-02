@@ -1,4 +1,5 @@
-import CryptoJS from 'crypto-js';
+import md5 from 'crypto-js/md5';
+import sha256 from 'crypto-js/sha256';
 
 export type HashType = 'MD5' | 'SHA256';
 
@@ -33,7 +34,7 @@ function decimalToHex(dec: number, padding = 2): string {
 }
 
 function hashWith(type: HashType, str: string): string {
-  return type === 'MD5' ? CryptoJS.MD5(str).toString() : CryptoJS.SHA256(str).toString();
+  return type === 'MD5' ? md5(str).toString() : sha256(str).toString();
 }
 
 /**

@@ -57,6 +57,7 @@ test cases.*
 | 2027-01-02 | REQ-PLY-175, 176: menu in the language of the page; keyboard and screen reader |
 | 2027-01-02 | REQ-PLY-177, 178: playback of several channels together; `observe()` |
 | 2027-01-02 | REQ-PLY-179 to 181: diagnostics, stalled picture, several listeners |
+| 2027-01-02 | REQ-SRV-038: a key frame each second |
 
 ---
 
@@ -899,6 +900,7 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   `127.0.0.1:4416`, `scripts/ensure-bgutil-pot-provider.js`) are available at the start of that session; if either
   is missing, `yt-dlp` MUST be invoked without a `player_client` override. Forcing `mweb` without both available
   MUST NOT be done — confirmed to make sessions fail that the unforced default handles.
+- **REQ-SRV-038** *(added 2027-01-02)*: Every encoder that has key frames MUST make one each second, so that a new viewer waits half a second on average.
 - **REQ-SRV-037** *(added 2027-01-02)*: A session MUST be removed `RTSP_WS_SESSION_KEEP_MINUTES` (default 60; 0: never) after it became
   `stopped` or `failed`. A session that is deleted while it starts MUST NOT leave a process behind.
 

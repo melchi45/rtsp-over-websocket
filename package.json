@@ -38,8 +38,7 @@
     "dependencies": {
         "crypto-js": "^4.1.1",
         "fast-xml-parser": "^5.11.1",
-        "file-saver": "^2.0.5",
-        "moment-timezone": "^0.5.43"
+        "file-saver": "^2.0.5"
     },
     "devDependencies": {
         "@types/crypto-js": "^4.2.2",

@@ -1,4 +1,4 @@
-import CryptoJS from 'crypto-js';
+import md5 from 'crypto-js/md5';
 
 function undefinedGlobalError(name: string): ReferenceError {
   return new ReferenceError(`${name} is not defined`);
@@ -499,9 +499,9 @@ export class SunapiRequestTask {
   }
 
   private formulateResponse(username: string, password: string, uri: string, realm: string | null, method: string, nonce: string | null, nc: number | null, cnonce: string | null, qop: string | null): string {
-    const HA1 = CryptoJS.MD5(`${username}:${realm}:${password}`).toString();
-    const HA2 = CryptoJS.MD5(`${method}:${uri}`).toString();
-    return CryptoJS.MD5(`${HA1}:${nonce}:${this.decimalToHex(nc as number, 8)}:${cnonce}:${qop}:${HA2}`).toString();
+    const HA1 = md5(`${username}:${realm}:${password}`).toString();
+    const HA2 = md5(`${method}:${uri}`).toString();
+    return md5(`${HA1}:${nonce}:${this.decimalToHex(nc as number, 8)}:${cnonce}:${qop}:${HA2}`).toString();
   }
 
   private generateCnonce(): string {
