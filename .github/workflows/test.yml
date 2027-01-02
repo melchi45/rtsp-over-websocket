@@ -53,6 +53,9 @@ jobs:
           MEDIAMTX_CONFIG: ${{ runner.temp }}/mediamtx/mediamtx.yml
         run: npm run test:e2e
 
+      - name: End-to-end test of playback
+        run: npm run test:e2e:playback
+
   # The start scripts and the demo server on Windows, started and stopped as in
   # README.md. Not before publishing: the published package has no server.
   windows:

@@ -17,4 +17,5 @@ export * from './backup';
 export * from './interface';
 export * from './elements';
 export * from './recording';
+export * from './playback';
 export type { MediaCallback, MediaData, MediaSample } from './mediaSession/mediaData';

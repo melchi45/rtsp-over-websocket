@@ -87,6 +87,7 @@
         "test:server": "vitest run --root src/server",
         "test:scripts": "node --test scripts/platform.test.js",
         "test:e2e": "node scripts/e2e.mjs",
+        "test:e2e:playback": "node scripts/e2e-playback.mjs",
         "start:player": "node scripts/serve-dist.js",
         "start:server": "node scripts/stop-server.js && node scripts/ensure-mediamtx.js && node scripts/ensure-yt-dlp.js && node scripts/ensure-bgutil-pot-provider.js && npm run build:server && node dist/server/index.js",
         "start:server:http": "node scripts/stop-server.js && node scripts/ensure-mediamtx.js && node scripts/ensure-yt-dlp.js && node scripts/ensure-bgutil-pot-provider.js && npm run build:server && node dist/server/index.js --http",

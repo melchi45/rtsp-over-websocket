@@ -55,6 +55,7 @@ test cases.*
 | 2027-01-01 | Checked §3, §4.2–§4.8, §5 and §7 against the code: `type` is not an observed attribute, full list of attributes and 37 events, VP8/VP9/AV1/Opus, `bFrames`, no `jsdom` contract test file. |
 | 2027-01-02 | Stage 5: REQ-SRV-018, 019, 021, 022, 037, 048, 065, 066 |
 | 2027-01-02 | REQ-PLY-175, 176: menu in the language of the page; keyboard and screen reader |
+| 2027-01-02 | REQ-PLY-177, 178: playback of several channels together; `observe()` |
 
 ---
 
@@ -713,6 +714,12 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   It takes the focus only if the player had it, and gives it back. The player MUST have the role `group` and a name by default, which `role` and `aria-label`
   on the element replace. A lost stream, its return and giving up MUST each be announced once (`role="status"`). The network ball MUST be a button whose
   name says the state. With `prefers-reduced-motion: reduce`, endless blinking MUST stand still in its alarm color. The player MUST NOT become a tab stop by itself.
+- **REQ-PLY-177** *(added 2027-01-02)*: `PlaybackGroup` MUST play several playback players at the same recording time, and pause, resume, seek, change the speed
+  (also backwards) and stop them together. A channel more than `tolerance` (default 300 ms, times the speed) ahead of the slowest MUST be paused until
+  the slowest has come after it. A channel without a recording time for 3 s MUST NOT hold the others. A player that refuses a request MUST NOT keep
+  the others from it (`membererror`). It MUST NOT seek to correct a difference.
+- **REQ-PLY-178** *(added 2027-01-02)*: `observe(observer)` MUST call every observer for every event and return a function that ends it. `addEventListener()` keeps
+  only the first listener of each name, as before. An error in an observer MUST NOT reach the player.
 - **REQ-PLY-173** *(added 2027-01-01)*: Where there is no `MediaSource` but a `ManagedMediaSource` (iPhone, Safari 17.1), the player MUST use that, with
   `disableRemotePlayback` and `playsInline` set on the `<video>`.
 - **REQ-PLY-172** *(added 2027-01-01)*: `setAutoProfile({ small, large, width })` MUST play the profile `small` while the element is narrower than `width`
