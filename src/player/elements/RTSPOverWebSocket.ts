@@ -5636,6 +5636,17 @@ export class RTSPOverWebSocket extends HTMLElement {
     }
   }
 
+  private readonly observers = new Set<(event: Event) => void>();
+
+  /** REQ-PLY-178: hears every event of the player. Besides `addEventListener()`, which keeps only the first
+   * listener for each event name and ignores others, as pages that add theirs again and again rely on.
+   * Returns a function that ends it. */
+  observe(observer: (event: Event) => void): () => void {
+    const entry = (event: Event): void => observer(event); // the same function twice: two of them
+    this.observers.add(entry);
+    return () => void this.observers.delete(entry);
+  }
+
   dispatchEvent(event: Event): boolean {
     Object.defineProperty(event, 'target', { value: this });
     const handler = (this as unknown as Record<string, unknown>)['on' + event.type];
@@ -5647,6 +5658,13 @@ export class RTSPOverWebSocket extends HTMLElement {
         continue;
       }
       key(event);
+    }
+    for (const observer of [...this.observers]) {
+      try {
+        observer(event);
+      } catch (error) {
+        console.error(error); // must not stop the player, which sends events in the middle of its work
+      }
     }
     return true;
   }

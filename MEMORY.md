@@ -8080,3 +8080,13 @@ known by its remote port 0.
 
 The menu follows the nearest `lang`, like spelling and fonts do. Following the browser's language instead would put a Korean menu into an English page.
 Both projects that use the player show their own language choice; `wisenet-camera-discovery` writes it to `<html lang>`, so its menu changes along.
+
+## `addEventListener()` of the player keeps one listener for each event name
+
+Found when `PlaybackGroup` heard nothing because the page already had a `timestamp` listener. It is old behavior, and pages that add their listener
+before each `play()` would be called several times if it changed. Code of this package that wants events uses `observe()`.
+
+## PlaybackGroup pauses, it does not seek
+
+A seek goes to a key frame, often a second or more away. And a channel that was paused must be asked to go on before the others arrive, by as much as
+it needs to start (measured each time). Otherwise it is behind when it starts, the others are paused for it, and they take turns for ever.

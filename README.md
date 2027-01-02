@@ -628,6 +628,28 @@ el.play();
 `earlyfiredetectionshow` and `motiondetectionshow` have no React listener and must be added with
 `addEventListener()`.
 
+`addEventListener()` keeps only the **first** listener for each event name; a second one is ignored. For more, use
+`const end = el.observe((event) => { ... event.type, event.detail ... })`, which hears every event. `end()` ends it.
+
+### Playback of several channels at the same moment
+
+```js
+import { PlaybackGroup } from '@melchi45/rtsp-over-websocket';
+
+const group = new PlaybackGroup([...document.querySelectorAll('rtsp-over-websocket')]); // each with mode="playback"
+group.play('2027-01-01T10:00:00Z');
+group.pause();  group.resume();  group.seek('2027-01-01T11:30:00Z');  group.speed = 2;  group.stop();
+group.addEventListener('change', ({ detail }) => detail.forEach(({ player, held, silent }) => { /* mark the tile */ }));
+```
+
+Cameras do not start at the same time, and do not send equally fast. The group compares the recording times of the pictures and
+holds the channels that are ahead until the slowest has come after them, to about a third of a second (`tolerance`, in ms;
+default 300). A channel that sends nothing for 3 seconds, because it has no recording there, is not waited for; if it comes back at a later time,
+it waits for the others. Control the players only through the group while it plays. Sound plays from every channel that is not muted.
+
+This was checked with a stand-in for a camera (`scripts/fake-recorder.mjs`), **not with a real one**. How many playback connections a
+device allows at once depends on the device.
+
 ### When the connection is lost
 
 The player connects again by itself: the first time at once, then after 1, 2, 4, 8 and at most 10 seconds, until it works.
@@ -1026,6 +1048,7 @@ will fail at the final publish step (`ffmpeg` → MediaMTX) with `Connection ref
 npm run test:player         # vitest run (src/player)
 npm run test:player:watch   # vitest watch mode
 npm run test:server         # vitest run (src/server)
+npm run test:e2e:playback   # several channels together, from a stand-in recorder, in Chrome
 npm run test:scripts        # the start scripts (node --test)
 npm run test:e2e            # real server + built player in Chrome; needs ffmpeg, MediaMTX, Chrome, and both builds
 ```

@@ -11,6 +11,7 @@ entry this document supersedes as the canonical list.*
 
 | Date | Change |
 | --- | --- |
+| 2027-01-02 | Stage 6: M-34 done |
 | 2027-01-02 | Stage 6: M-35 and M-36 done |
 | 2027-01-02 | Stage 5 done (M-26 to M-31) |
 | 2027-01-01 | Stage 4 done (M-21 to M-25) |
@@ -122,8 +123,8 @@ M-1 belongs here.
 
 | ID | Area | Milestone | Status | Notes |
 | --- | --- | --- | --- | --- |
-| M-32 | Player | PTZ control | Planned | Needs a PTZ camera to check. Also planned in `wisenet-camera-discovery` (F6). |
+| M-32 | Player | PTZ control | Planned | Needs a PTZ camera: a wrong stop command leaves it moving, and the exact commands were not found in public documents. Also planned in `wisenet-camera-discovery` (F6). |
 | M-33 | Player | Playback timeline with pictures | Planned | `wisenet-camera-discovery` has its own timeline. |
-| M-34 | Player | Playback of several channels at the same time | Planned | Needs a recorder to check. |
+| M-34 | Player | Playback of several channels at the same time | Done | REQ-PLY-177, `PlaybackGroup`. Checked with a stand-in only, not with a real device. |
 | M-35 | Player | Menu in Korean and other languages | Done | REQ-PLY-175. Eight languages besides English. |
 | M-36 | Player | Accessibility | Done | REQ-PLY-176. Not checked with a real screen reader. |
