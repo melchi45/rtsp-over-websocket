@@ -56,6 +56,7 @@ test cases.*
 | 2027-01-02 | Stage 5: REQ-SRV-018, 019, 021, 022, 037, 048, 065, 066 |
 | 2027-01-02 | REQ-PLY-175, 176: menu in the language of the page; keyboard and screen reader |
 | 2027-01-02 | REQ-PLY-177, 178: playback of several channels together; `observe()` |
+| 2027-01-02 | REQ-PLY-179 to 181: diagnostics, stalled picture, several listeners |
 
 ---
 
@@ -163,7 +164,7 @@ events (`changehostname`, `changechannel`, `changeprofile`, `changeprofilenumber
 `changeusername`, `changepassword`, `changeport`, `changeprotocol`, `changetimezone`, `changebestshotfilter`,
 `changeclient`, `changefullscreen`, `changemute`, `changevolume`, `changeplayermode`, `changesunapiclient`,
 `changebestshot`, `changespeed`, `changefisheyedewarp`). It also dispatches `sunapiclient`, `generatertspurl`, `rtsp`,
-`playerstatechange`, `earlyfiredetectionshow`, `motiondetectionshow`, `reconnecting`, `reconnectfailed`, `recorded`, `recordingfull`, `suspended` and `profilechange`: 43 event names in total.
+`playerstatechange`, `earlyfiredetectionshow`, `motiondetectionshow`, `reconnecting`, `reconnectfailed`, `recorded`, `recordingfull`, `suspended`, `profilechange` and `stalled`: 44 event names in total.
 
 - **REQ-PLY-070**: `addEventListener(type, listener)` / `removeEventListener(type, listener)` MUST support the
   standard DOM listener contract for all of the above event types.
@@ -720,6 +721,13 @@ section) into `{ xml, json }` and dispatches it as the public `meta` event. This
   the others from it (`membererror`). It MUST NOT seek to correct a difference.
 - **REQ-PLY-178** *(added 2027-01-02)*: `observe(observer)` MUST call every observer for every event and return a function that ends it. `addEventListener()` keeps
   only the first listener of each name, as before. An error in an observer MUST NOT reach the player.
+- **REQ-PLY-179** *(added 2027-01-02)*: `getDiagnostics()` and `saveDiagnostics(filename?)` MUST give version, browser, settings, state, counts, up to 500 events (the first 100
+  always stay) and up to 1440 samples. Only listed events, fields, RTSP headers and SDP lines may get in. Host, user name, password, session key,
+  pictures and metadata MUST NOT, also not inside an error text. It is always recorded, in memory only. In the menu: "Save diagnostics".
+- **REQ-PLY-180** *(added 2027-01-02)*: With `stallTimeout` > 0 a playing stream MUST be started again when data came within the last 3 s but no new picture for that many
+  seconds: `stalled` (`seconds`), then as after a lost stream (REQ-PLY-157), error `0x0212`. Without a picture in between, each further wait MUST be twice
+  as long, up to 300 s. Hidden page, pause and a `<video>` the browser does not let start MUST NOT count. Default 0: off.
+- **REQ-PLY-181** *(added 2027-01-02)*: With `multipleListeners`, `addEventListener()` MUST keep every listener once. Default off: REQ-PLY-178.
 - **REQ-PLY-173** *(added 2027-01-01)*: Where there is no `MediaSource` but a `ManagedMediaSource` (iPhone, Safari 17.1), the player MUST use that, with
   `disableRemotePlayback` and `playsInline` set on the `<video>`.
 - **REQ-PLY-172** *(added 2027-01-01)*: `setAutoProfile({ small, large, width })` MUST play the profile `small` while the element is narrower than `width`

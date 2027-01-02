@@ -620,11 +620,11 @@ el.play();
 // el.pause() / el.stop() / el.seeking(...) / etc. — see docs/player/01-elements-interface-exceptions.md
 ```
 
-`error`/`statechange` above are two of **43 events** the element can dispatch (`meta`, `waiting`,
+`error`/`statechange` above are two of **44 events** the element can dispatch (`meta`, `waiting`,
 `capture`, `statistics`, every `change*` attribute-change notification, ...) — see
 [docs/player/01-elements-interface-exceptions.md](docs/player/01-elements-interface-exceptions.md)'s
 `RTSPOverWebSocket` section (`dispatch()`) for each event's `detail` shape. The React wrapper's
-`RTSPOverWebSocketEventListeners` type (`src/player/react/Constant.ts`) names 36 of them; `changefisheyedewarp`,
+`RTSPOverWebSocketEventListeners` type (`src/player/react/Constant.ts`) names 36 of them; `stalled`, `changefisheyedewarp`,
 `earlyfiredetectionshow` and `motiondetectionshow` have no React listener and must be added with
 `addEventListener()`.
 
@@ -649,6 +649,24 @@ it waits for the others. Control the players only through the group while it pla
 
 This was checked with a stand-in for a camera (`scripts/fake-recorder.mjs`), **not with a real one**. How many playback connections a
 device allows at once depends on the device.
+
+Or set `el.multipleListeners = true` (attribute `multiplelisteners`) before you add listeners: then `addEventListener()` keeps all of them,
+each once.
+
+### When something is wrong: the diagnostics file
+
+**Save diagnostics** in the menu, or `el.saveDiagnostics()`, writes a JSON file with what happened in this player since the page was opened: the RTSP
+conversation, errors, reconnects, and every 5 seconds the data rate, pictures per second and delay (two hours at most). `el.getDiagnostics()` returns the same
+as an object. It is always recorded, in memory only.
+
+The file has **no** addresses, user names, passwords, session keys, pictures or event data. The text of an error comes from elsewhere; known secrets are taken out of
+it, but read the file before you publish it.
+
+### When the picture stands still
+
+`el.stallTimeout = 10` (attribute `stalltimeout`, seconds; default 0: off) starts the stream again when data still comes but no new picture was shown for that time. The
+player then sends `stalled`, and `reconnecting` as after a lost connection. If that does not help, it waits twice as long each time, up to 5 minutes. Choose more than the distance of two
+pictures, also in slow playback, and do not use it for a stream without video. A hidden page and a paused player do not count.
 
 ### When the connection is lost
 
@@ -1049,6 +1067,7 @@ npm run test:player         # vitest run (src/player)
 npm run test:player:watch   # vitest watch mode
 npm run test:server         # vitest run (src/server)
 npm run test:e2e:playback   # several channels together, from a stand-in recorder, in Chrome
+node scripts/soak.mjs 60       # plays for 60 minutes from a running demo server: does memory or delay grow?
 npm run test:scripts        # the start scripts (node --test)
 npm run test:e2e            # real server + built player in Chrome; needs ffmpeg, MediaMTX, Chrome, and both builds
 ```

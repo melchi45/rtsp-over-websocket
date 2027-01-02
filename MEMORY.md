@@ -8090,3 +8090,12 @@ before each `play()` would be called several times if it changed. Code of this p
 
 A seek goes to a key frame, often a second or more away. And a channel that was paused must be asked to go on before the others arrive, by as much as
 it needs to start (measured each time). Otherwise it is behind when it starts, the others are paused for it, and they take turns for ever.
+
+## Diagnostics: a list of what gets in, not of what stays out
+
+A camera's answers and error texts hold addresses, realms, nonces and names in places nobody thinks of. So `util/diagnostics.ts` names the events, fields,
+RTSP headers and SDP lines that get in, and everything else stays out. A new event is not in the report until it is added there.
+
+## The received bits start from 0 with every connection
+
+`recv.total` counts one connection. Whoever adds up or compares over a reconnect has to add the connections together, as `watchEvent()` does.

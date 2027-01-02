@@ -11,6 +11,7 @@ entry this document supersedes as the canonical list.*
 
 | Date | Change |
 | --- | --- |
+| 2027-01-02 | Added stages 7 to 10 (M-37 to M-51). Stage 7 done |
 | 2027-01-02 | Stage 6: M-34 done |
 | 2027-01-02 | Stage 6: M-35 and M-36 done |
 | 2027-01-02 | Stage 5 done (M-26 to M-31) |
@@ -128,3 +129,38 @@ M-1 belongs here.
 | M-34 | Player | Playback of several channels at the same time | Done | REQ-PLY-177, `PlaybackGroup`. Checked with a stand-in only, not with a real device. |
 | M-35 | Player | Menu in Korean and other languages | Done | REQ-PLY-175. Eight languages besides English. |
 | M-36 | Player | Accessibility | Done | REQ-PLY-176. Not checked with a real screen reader. |
+
+### Stage 7 — stability and finding problems
+
+| ID | Area | Milestone | Status | Notes |
+| --- | --- | --- | --- | --- |
+| M-37 | Player | A report of what happened, to send to somebody else | Done | REQ-PLY-179. In the menu: **Save diagnostics**. |
+| M-38 | Player | Start a stalled picture again | Done | REQ-PLY-180, `stallTimeout`. Off by default. |
+| M-39 | Player | Test that plays for hours | Done | `scripts/soak.mjs`. Not part of CI. |
+| M-40 | Player | Several listeners for one event | Done | REQ-PLY-181, `multipleListeners`. Off by default. |
+
+### Stage 8 — smaller and faster
+
+| ID | Area | Milestone | Status | Notes |
+| --- | --- | --- | --- | --- |
+| M-41 | Player | Load rarely used parts (dewarp, backup, recording) only when needed | Planned | The player is one file of 2.2 MB, with all of them in it. |
+| M-42 | Player | Divide `RTSPOverWebSocket.ts` (over 9,000 lines) | Planned | Menu, event overlay, playback control. |
+| M-43 | Player | Measure 4, 9 and 16 channels, and compare versions | Planned | CPU, memory, pictures per second. |
+| M-44 | Player | Less time until the first picture | Planned | Measure first. |
+
+### Stage 9 — new functions
+
+| ID | Area | Milestone | Status | Notes |
+| --- | --- | --- | --- | --- |
+| M-45 | Player | Digital zoom with wheel and fingers | Planned | |
+| M-46 | Player | Privacy masks on the screen, in captures and in recordings | Planned | |
+| M-47 | Player | Recordings picture by picture, forwards and backwards | Planned | Needs a device to check. |
+| M-48 | Player | Event names over the picture in the language of the page | Planned | |
+
+### Stage 10 — connections and demo server
+
+| ID | Area | Milestone | Status | Notes |
+| --- | --- | --- | --- | --- |
+| M-49 | Player | PTZ with ONVIF | Planned | Public standard, unlike M-32. With a stop by itself. Needs a PTZ camera. |
+| M-50 | Server | WebRTC (WHEP) next to the WebSocket, to compare the delay | Planned | MediaMTX has it. |
+| M-51 | Server | Page with viewers, data and left-out pictures of each session | Planned | |

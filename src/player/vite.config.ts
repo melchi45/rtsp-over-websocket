@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { defineConfig } from 'vite';
 
@@ -37,6 +38,7 @@ export default defineConfig(({ mode }) => ({
   // currently-executing script (`document.currentScript.src` in the IIFE
   // build, `import.meta.url` in the ESM build) instead.
   base: './',
+  define: { __PLAYER_VERSION__: JSON.stringify(JSON.parse(readFileSync(resolve(__dirname, '../../package.json'), 'utf8')).version) },
   // vendor/runtime/ (ffmpeg.js/.wasm, ffmpegAAC.transcoder.js/.wasm,
   // minizip-asm.js — the classic-script Emscripten/UMD bundles the worker
   // entries below `importScripts()`/`fetch()` at runtime; plus
